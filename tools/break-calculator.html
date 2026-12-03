@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Break Calculator</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2430; --muted: #667085;
+    --border: #d9dee6; --accent: #2f6fde; --pos: #157f3b; --neg: #c0362c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c; --card: #1d2128; --text: #e7eaf0; --muted: #9aa3b2;
+      --border: #333a45; --accent: #6b9cf5; --pos: #4cc27a; --neg: #f07167;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.35rem; margin: 4px 0 2px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: .9rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; margin-bottom: 14px;
+  }
+  h2 { font-size: 1rem; margin: 0 0 10px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .grid .full { grid-column: 1 / -1; }
+  .grid .half { grid-column: span 2; }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr 1fr; }
+  }
+  label { display: block; font-size: .78rem; color: var(--muted); margin-bottom: 3px; }
+  input[type=text], input[type=number] {
+    width: 100%; padding: 8px 9px; font: inherit; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
+  }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .seg { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
+  .seg button {
+    flex: 1; border: 0; padding: 8px 0; font: inherit; cursor: pointer;
+    background: var(--bg); color: var(--muted);
+  }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .live {
+    display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline;
+    margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border);
+  }
+  .live .big { font-size: 1.4rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .live .hint { color: var(--muted); font-size: .85rem; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  button.btn {
+    font: inherit; padding: 8px 14px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--neg); }
+  button.sm { padding: 4px 9px; font-size: .82rem; }
+  .item {
+    border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px;
+    margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: flex-start;
+  }
+  .item.editing { border-color: var(--accent); }
+  .item .body { flex: 1; min-width: 0; }
+  .item .title { font-weight: 600; overflow-wrap: anywhere; }
+  .item .meta { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+  .item .rem { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .item .acts { flex-basis: 100%; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; margin-top: 4px; }
+  .empty { color: var(--muted); text-align: center; padding: 14px; }
+  .totals { display: flex; gap: 18px; flex-wrap: wrap; font-size: .9rem; color: var(--muted); margin-top: 6px; }
+  .totals b { color: var(--text); font-variant-numeric: tabular-nums; }
+  pre {
+    white-space: pre-wrap; margin: 0; padding: 12px; border-radius: 8px;
+    background: var(--bg); border: 1px solid var(--border);
+    font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    max-height: 420px; overflow: auto;
+  }
+  .toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 20px;
+    font-size: .9rem; opacity: 0; transition: opacity .2s; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Break Calculator</h1>
+  <p class="sub">Remaining = Markup − Market cost − Shipping</p>
+
+  <div class="card">
+    <h2 id="formTitle">Add item</h2>
+    <div class="grid">
+      <div class="full">
+        <label for="name">Product</label>
+        <input type="text" id="name" placeholder="e.g. Ascended Heroes Tin (4 pack tin)">
+      </div>
+      <div>
+        <label for="qty">Qty</label>
+        <input type="number" id="qty" min="1" step="1" value="1" inputmode="numeric">
+      </div>
+      <div>
+        <label for="market">Market value</label>
+        <input type="number" id="market" step="0.01" inputmode="decimal" placeholder="0">
+      </div>
+      <div class="half">
+        <label>Market value is</label>
+        <div class="seg" id="mode">
+          <button type="button" data-mode="total" class="on">Total</button>
+          <button type="button" data-mode="each">Each</button>
+        </div>
+      </div>
+      <div class="half">
+        <label for="markup">Markup</label>
+        <input type="number" id="markup" step="0.01" inputmode="decimal" placeholder="0">
+      </div>
+      <div class="half">
+        <label for="shipping">Shipping</label>
+        <input type="number" id="shipping" step="0.01" inputmode="decimal" value="10">
+      </div>
+      <div class="full">
+        <label for="note">Note (optional)</label>
+        <input type="text" id="note" placeholder="e.g. Need to run min of 4x in a game to make shipping costs back">
+      </div>
+    </div>
+    <div class="live">
+      <span>Remaining <span class="big" id="liveRem">$0</span></span>
+      <span class="hint" id="liveCost"></span>
+      <span class="hint" id="liveHint"></span>
+    </div>
+    <div class="btns">
+      <button class="btn primary" id="saveBtn">Add item</button>
+      <button class="btn" id="cancelBtn" hidden>Cancel edit</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Items</h2>
+    <div id="list"></div>
+    <div class="totals" id="totals"></div>
+  </div>
+
+  <div class="card">
+    <h2>Copy-paste text</h2>
+    <pre id="preview"></pre>
+    <div class="btns">
+      <button class="btn primary" id="copyAll">Copy all</button>
+      <button class="btn danger" id="clearAll">Clear all</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const KEY = 'breakCalc.items.v1';
+const $ = id => document.getElementById(id);
+let items = load();
+let mode = 'total';
+let editingId = null;
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(items)); }
+
+const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+const money = v => {
+  const r = Math.round(v * 100) / 100;
+  const s = Number.isInteger(r) ? String(Math.abs(r)) : Math.abs(r).toFixed(2);
+  return (r < 0 ? '-$' : '$') + s;
+};
+
+function calc(it) {
+  const qty = Math.max(0, Math.floor(num(it.qty)));
+  const cost = it.mode === 'each' ? num(it.market) * qty : num(it.market);
+  const remaining = num(it.markup) - cost - num(it.shipping);
+  // Most units you can include before Remaining drops below $0 (per-item pricing only)
+  let maxQty = null;
+  if (it.mode === 'each' && num(it.market) > 0) {
+    maxQty = Math.max(0, Math.floor((num(it.markup) - num(it.shipping)) / num(it.market) + 1e-9));
+  }
+  return { qty, cost, remaining, maxQty };
+}
+
+function itemText(it) {
+  const { qty, remaining } = calc(it);
+  const name = (it.name || 'Untitled').trim();
+  const note = (it.note || '').trim();
+  const lines = [];
+  if (it.mode === 'each') {
+    lines.push(`${name} x ${qty}`);
+    lines.push(`Market - ${money(num(it.market))} EACH` + (note ? `  ${note}` : ''));
+  } else {
+    lines.push(qty > 1 ? `${qty}x ${name}` : name);
+    lines.push(`Market Value - ${money(num(it.market))}` + (note ? `  ${note}` : ''));
+  }
+  lines.push(`Markup - ${money(num(it.markup))}`);
+  lines.push(`Shipping - ${money(num(it.shipping))}`);
+  lines.push(`Remaining - ${money(remaining)}`);
+  return lines.join('\n');
+}
+const allText = () => items.map(itemText).join('\n\n');
+
+function readForm() {
+  return {
+    name: $('name').value, qty: $('qty').value, market: $('market').value,
+    mode, markup: $('markup').value, shipping: $('shipping').value, note: $('note').value,
+  };
+}
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('#mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  updateLive();
+}
+
+function updateLive() {
+  const it = readForm();
+  const { cost, remaining, maxQty } = calc(it);
+  const el = $('liveRem');
+  el.textContent = money(remaining);
+  el.className = 'big ' + (remaining < 0 ? 'neg' : remaining > 0 ? 'pos' : '');
+  $('liveCost').textContent = `Market cost ${money(cost)}`;
+  $('liveHint').textContent = maxQty !== null
+    ? `Break-even: up to ${maxQty} at ${money(num(it.markup))} markup` : '';
+}
+
+function resetForm() {
+  editingId = null;
+  $('name').value = ''; $('qty').value = 1; $('market').value = '';
+  $('markup').value = ''; $('note').value = '';
+  // shipping is kept for the next item
+  $('formTitle').textContent = 'Add item';
+  $('saveBtn').textContent = 'Add item';
+  $('cancelBtn').hidden = true;
+  updateLive();
+}
+
+function submit() {
+  const it = readForm();
+  if (!it.name.trim()) { $('name').focus(); toast('Enter a product name'); return; }
+  if (editingId) {
+    const i = items.findIndex(x => x.id === editingId);
+    if (i >= 0) items[i] = { ...it, id: editingId };
+  } else {
+    items.push({ ...it, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+  }
+  save(); resetForm(); render();
+  $('name').focus();
+}
+
+function edit(id) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  editingId = id;
+  $('name').value = it.name; $('qty').value = it.qty; $('market').value = it.market;
+  $('markup').value = it.markup; $('shipping').value = it.shipping; $('note').value = it.note || '';
+  setMode(it.mode || 'total');
+  $('formTitle').textContent = 'Edit item';
+  $('saveBtn').textContent = 'Save changes';
+  $('cancelBtn').hidden = false;
+  render();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function move(id, d) {
+  const i = items.findIndex(x => x.id === id), j = i + d;
+  if (i < 0 || j < 0 || j >= items.length) return;
+  [items[i], items[j]] = [items[j], items[i]];
+  save(); render();
+}
+function del(id) {
+  items = items.filter(x => x.id !== id);
+  if (editingId === id) resetForm();
+  save(); render();
+}
+
+async function copy(text, msg) {
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); ta.remove();
+  }
+  toast(msg);
+}
+let tt;
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1400);
+}
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function render() {
+  const list = $('list');
+  if (!items.length) {
+    list.innerHTML = '<div class="empty">No items yet. Add one above.</div>';
+  } else {
+    list.innerHTML = items.map((it, i) => {
+      const { qty, cost, remaining } = calc(it);
+      const cls = remaining < 0 ? 'neg' : remaining > 0 ? 'pos' : '';
+      const mk = it.mode === 'each' ? `${money(num(it.market))} each` : `${money(num(it.market))} total`;
+      return `<div class="item${it.id === editingId ? ' editing' : ''}">
+        <div class="body">
+          <div class="title">${esc(it.name)} <span class="meta">× ${qty}</span></div>
+          <div class="meta">Market ${mk} (${money(cost)}) · Markup ${money(num(it.markup))} · Ship ${money(num(it.shipping))}</div>
+          ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ''}
+        </div>
+        <div class="rem ${cls}">${money(remaining)}</div>
+        <div class="acts">
+            <button class="btn sm" data-a="up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+            <button class="btn sm" data-a="down" data-id="${it.id}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+            <button class="btn sm" data-a="copy" data-id="${it.id}">Copy</button>
+            <button class="btn sm" data-a="edit" data-id="${it.id}">Edit</button>
+            <button class="btn sm danger" data-a="del" data-id="${it.id}">Delete</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+  const t = items.reduce((a, it) => {
+    const c = calc(it);
+    a.markup += num(it.markup); a.cost += c.cost; a.ship += num(it.shipping); a.rem += c.remaining;
+    return a;
+  }, { markup: 0, cost: 0, ship: 0, rem: 0 });
+  $('totals').innerHTML = items.length
+    ? `<span>Items <b>${items.length}</b></span><span>Markup <b>${money(t.markup)}</b></span>
+       <span>Market cost <b>${money(t.cost)}</b></span><span>Shipping <b>${money(t.ship)}</b></span>
+       <span>Remaining <b class="${t.rem < 0 ? 'neg' : 'pos'}">${money(t.rem)}</b></span>`
+    : '';
+  $('preview').textContent = items.length ? allText() : 'Your items will appear here.';
+}
+
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  const id = b.dataset.id;
+  ({ up: () => move(id, -1), down: () => move(id, 1), edit: () => edit(id), del: () => del(id),
+     copy: () => copy(itemText(items.find(x => x.id === id)), 'Item copied') })[b.dataset.a]();
+});
+document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+['name','qty','market','markup','shipping','note'].forEach(id => {
+  $(id).addEventListener('input', updateLive);
+  $(id).addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+});
+$('saveBtn').addEventListener('click', submit);
+$('cancelBtn').addEventListener('click', () => { resetForm(); render(); });
+$('copyAll').addEventListener('click', () => items.length ? copy(allText(), 'All items copied') : toast('Nothing to copy'));
+$('clearAll').addEventListener('click', () => {
+  if (items.length && confirm('Delete all items?')) { items = []; resetForm(); save(); render(); }
+});
+
+updateLive();
+render();
+</script>
+</body>
+</html>
