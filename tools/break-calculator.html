@@ -127,7 +127,14 @@
     <div class="grid3">
       <div><label for="mkPct">Markup % over market</label><input type="number" id="mkPct" step="0.5" inputmode="decimal"></div>
       <div><label for="mkRound">Round markup to $</label><input type="number" id="mkRound" min="0" step="1" inputmode="numeric"></div>
-      <div><label for="defShip">Estimated shipping</label><input type="number" id="defShip" step="0.01" inputmode="decimal"></div>
+      <div><label for="defShip">Estimated shipping (per unit)</label><input type="number" id="defShip" step="0.01" inputmode="decimal"></div>
+    </div>
+    <div style="margin-top:10px">
+      <label>Shipping is charged</label>
+      <div class="seg" id="shipPer">
+        <button type="button" data-per="unit">Per unit (× qty)</button>
+        <button type="button" data-per="item">Once per item</button>
+      </div>
     </div>
     <div style="margin-top:10px">
       <label>Rounding direction</label>
@@ -172,7 +179,7 @@
         <input type="number" id="markup" step="0.01" inputmode="decimal" placeholder="Auto">
       </div>
       <div class="half">
-        <label for="shipping">Shipping</label>
+        <label for="shipping" id="shipLbl">Shipping</label>
         <input type="number" id="shipping" step="0.01" inputmode="decimal" value="10">
       </div>
       <div class="full">
@@ -259,7 +266,7 @@ const store = {
 };
 let items = store.get(KEY, []);
 let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, excluded: [],
-  mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10 }, store.get(PKEY, {}));
+  mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10, shipPer: 'unit' }, store.get(PKEY, {}));
 // One-time switch: markups typed in before the formula existed now follow the formula.
 if (!plan.autoMarkup) { items.forEach(it => { it.markup = ''; }); plan.autoMarkup = true; store.set(KEY, items); store.set(PKEY, plan); }
 let mode = 'total';
@@ -289,14 +296,18 @@ function calc(it) {
   const qty = Math.max(0, Math.floor(num(it.qty)));
   const cost = it.mode === 'each' ? num(it.market) * qty : num(it.market);
   const markup = isManual(it) ? num(it.markup) : autoMarkup(cost);
-  const remaining = markup - num(it.shipping) - cost;
-  // Smallest qty whose markup covers shipping (auto markup only)
+  const perUnit = plan.shipPer !== 'item';
+  const ship = num(it.shipping) * (perUnit ? qty : 1);
+  const remaining = markup - ship - cost;
+  // Smallest qty whose markup covers shipping (auto markup only); null = never at this markup %
   let minQty = null;
   const unit = it.mode === 'each' ? num(it.market) : (qty > 0 ? num(it.market) / qty : 0);
   if (!isManual(it) && unit > 0 && num(it.shipping) > 0) {
-    for (let q = 1; q <= 500; q++) { const c = unit * q; if (autoMarkup(c) - num(it.shipping) - c >= -1e-9) { minQty = q; break; } }
+    if (perUnit) { if (unit * num(plan.mkPct) / 100 >= num(it.shipping) - 1e-9) minQty = 1; } // each unit covers its own shipping or never does
+    else for (let q = 1; q <= 500; q++) { const c = unit * q; if (autoMarkup(c) - num(it.shipping) - c >= -1e-9) { minQty = q; break; } }
   }
-  return { qty, cost, markup, remaining, minQty };
+  const never = !isManual(it) && unit > 0 && num(it.shipping) > 0 && minQty === null;
+  return { qty, cost, markup, ship, remaining, minQty, never };
 }
 
 function headerLine(it) {
@@ -315,7 +326,7 @@ function itemText(it) {
     headerLine(it),
     mkt + (note ? `  ${note}` : ''),
     `Markup - ${money(calc(it).markup)}`,
-    `Shipping - ${money(num(it.shipping))}`,
+    `Shipping - ${money(calc(it).ship)}` + (plan.shipPer !== 'item' && calc(it).qty > 1 ? ` (${money(num(it.shipping))} EACH)` : ''),
     `Remaining - ${money(calc(it).remaining)}`,
   ].join('\n');
 }
@@ -346,7 +357,10 @@ function parseText(txt) {
         if (/^each\b/i.test(rest)) { it.mode = 'each'; rest = rest.replace(/^each\b\s*/i, ''); }
         if (rest) it.note = rest;
       } else if (key === 'markup') pastedMarkup = val;
-      else if (key === 'shipping') it.shipping = val;
+      else if (key === 'shipping') {
+        const per = rest.match(/\(\s*\$?\s*([\d,]*\.?\d+)\s*each\s*\)/i);
+        it.shipping = per ? num(per[1]) : val;
+      }
       else if (key === 'remaining') stated = val;
     }
     if (suffixQty && it.mode !== 'each') { /* "Name x 4" without EACH: keep qty, treat price as total */ }
@@ -380,7 +394,10 @@ function updateLive() {
   el.textContent = money(remaining);
   el.className = 'big ' + (remaining < 0 ? 'neg' : remaining > 0 ? 'pos' : '');
   $('liveCost').textContent = `Market ${money(cost)} · Markup ${money(c.markup)}`;
-  $('liveHint').textContent = c.minQty !== null && c.minQty > 1 ? `Need at least ${c.minQty} to cover shipping` : '';
+  $('liveHint').textContent = c.never ? `${num(plan.mkPct)}% markup never covers shipping on this item`
+    : c.minQty !== null && c.minQty > 1 ? `Need at least ${c.minQty} to cover shipping` : '';
+  $('liveCost').textContent += ` · Shipping ${money(c.ship)}`;
+  $('shipLbl').textContent = plan.shipPer === 'item' ? 'Shipping (per item)' : 'Shipping (per unit)';
   $('mkMode').textContent = isManual(it) ? '(manual — clear for auto)' : '(auto)';
   $('markup').placeholder = `Auto: ${money(autoMarkup(cost))}`;
 }
@@ -452,7 +469,7 @@ function spotOptions(totalMarkup) {
 function sumSel(sel) {
   return sel.reduce((a, it) => {
     const c = calc(it);
-    a.markup += c.markup; a.cost += c.cost; a.ship += num(it.shipping); a.rem += c.remaining;
+    a.markup += c.markup; a.cost += c.cost; a.ship += c.ship; a.rem += c.remaining;
     return a;
   }, { markup: 0, cost: 0, ship: 0, rem: 0 });
 }
@@ -527,7 +544,7 @@ function planGames(sel) {
 }
 
 function gameText(g, k) {
-  const o = g.best, sh = g.items.reduce((a, x) => a + num(x.shipping), 0);
+  const o = g.best, sh = g.items.reduce((a, x) => a + calc(x).ship, 0);
   const prem = g.items.filter(isPremium);
   return [
     `GAME ${k} - ${o.spots} spots @ ${money(o.price)} each = ${money(o.collected)}`,
@@ -547,9 +564,11 @@ function renderPricing() {
   [['mkPct', 'mkPct'], ['mkRound', 'mkRound'], ['defShip', 'defShip']].forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = plan[k]; });
   $('pctLbl').textContent = num(plan.mkPct);
   document.querySelectorAll('#mkDir button').forEach(b => b.classList.toggle('on', b.dataset.dir === (plan.mkDir || 'nearest')));
+  document.querySelectorAll('#shipPer button').forEach(b => b.classList.toggle('on', b.dataset.per === (plan.shipPer === 'item' ? 'item' : 'unit')));
+  $('defShip').previousElementSibling.textContent = plan.shipPer === 'item' ? 'Estimated shipping (per item)' : 'Estimated shipping (per unit)';
   const ex = 117;
   $('pricingHint').textContent = `Example: $${ex} market → ${money(ex * (1 + num(plan.mkPct) / 100))} → markup ${money(autoMarkup(ex))}` +
-    `${num(plan.mkRound) > 0 ? ` (${{ up: 'up', down: 'down' }[plan.mkDir] || 'nearest'} to $${num(plan.mkRound)})` : ''} → remaining ${money(autoMarkup(ex) - num(plan.defShip) - ex)} after ${money(num(plan.defShip))} shipping. Type a markup on an item to override it.`;
+    `${num(plan.mkRound) > 0 ? ` (${{ up: 'up', down: 'down' }[plan.mkDir] || 'nearest'} to $${num(plan.mkRound)})` : ''} → remaining ${money(autoMarkup(ex) - num(plan.defShip) - ex)} after ${money(num(plan.defShip))} shipping (1 unit). Type a markup on an item to override it.`;
 }
 function renderPlanner() {
   const keyOf = { minP: 'min', maxP: 'max', inc: 'inc', premAt: 'premAt', premMax: 'premMax', gameMax: 'gameMax' };
@@ -608,8 +627,8 @@ function render() {
       return `<div class="item${it.id === editingId ? ' editing' : ''}">
         <div class="body">
           <div class="title">${esc(it.name)} <span class="meta">× ${qty}</span>${it.person ? ` <span class="who">· ${esc(it.person)}</span>` : ''} ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</div>
-          <div class="meta">Market ${mk} (${money(cost)}) · Markup ${money(calc(it).markup)}${isManual(it) ? ' (manual)' : ''} · Ship ${money(num(it.shipping))}</div>
-          ${calc(it).minQty > 1 ? `<div class="meta">Min ${calc(it).minQty} to cover shipping</div>` : ''}
+          <div class="meta">Market ${mk} (${money(cost)}) · Markup ${money(calc(it).markup)}${isManual(it) ? ' (manual)' : ''} · Ship ${plan.shipPer !== 'item' && qty > 1 ? `${money(num(it.shipping))} × ${qty} = ` : ''}${money(calc(it).ship)}</div>
+          ${calc(it).never ? `<div class="meta warn">${num(plan.mkPct)}% markup never covers shipping on this item</div>` : calc(it).minQty > 1 ? `<div class="meta">Min ${calc(it).minQty} to cover shipping</div>` : ''}
           ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ''}
         </div>
         <div class="rem ${cls}">${money(remaining)}</div>
@@ -681,6 +700,9 @@ document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click
   $(id).addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
 });
 $('saveBtn').addEventListener('click', submit);
+document.querySelectorAll('#shipPer button').forEach(b => b.addEventListener('click', () => {
+  plan.shipPer = b.dataset.per; savePlan(); updateLive(); render();
+}));
 document.querySelectorAll('#mkDir button').forEach(b => b.addEventListener('click', () => {
   plan.mkDir = b.dataset.dir; savePlan(); updateLive(); render();
 }));
