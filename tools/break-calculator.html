@@ -166,7 +166,7 @@ let editingId = null;
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(items)); }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch {} }
 
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
 const money = v => {
@@ -348,8 +348,17 @@ document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click
 $('saveBtn').addEventListener('click', submit);
 $('cancelBtn').addEventListener('click', () => { resetForm(); render(); });
 $('copyAll').addEventListener('click', () => items.length ? copy(allText(), 'All items copied') : toast('Nothing to copy'));
+let clearArmed = null;
 $('clearAll').addEventListener('click', () => {
-  if (items.length && confirm('Delete all items?')) { items = []; resetForm(); save(); render(); }
+  const b = $('clearAll');
+  if (!items.length) return;
+  if (!clearArmed) {
+    b.textContent = 'Tap again to delete all';
+    clearArmed = setTimeout(() => { clearArmed = null; b.textContent = 'Clear all'; }, 3000);
+    return;
+  }
+  clearTimeout(clearArmed); clearArmed = null; b.textContent = 'Clear all';
+  items = []; resetForm(); save(); render(); toast('All items deleted');
 });
 
 updateLive();
