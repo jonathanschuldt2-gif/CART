@@ -37,7 +37,10 @@
   .grid .full { grid-column: 1 / -1; }
   .grid .half { grid-column: span 2; }
   .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-  @media (max-width: 560px) { .grid { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 560px) { .grid, .grid3 { grid-template-columns: 1fr 1fr; } }
+  .prem { font-size: .7rem; padding: 1px 7px; border-radius: 9px; background: var(--warn); color: var(--card); font-weight: 600; vertical-align: 2px; white-space: nowrap; }
+  .game ul { margin: 6px 0 0; padding-left: 18px; }
+  .game li { margin: 2px 0; overflow-wrap: anywhere; }
   label { display: block; font-size: .78rem; color: var(--muted); margin-bottom: 3px; }
   input[type=text], input[type=number], textarea {
     width: 100%; padding: 8px 9px; font: inherit; font-size: 16px; color: var(--text);
@@ -187,32 +190,30 @@
   </div>
 
   <div class="card">
-    <h2>Plan a break</h2>
+    <h2>Plan games</h2>
     <div class="grid3">
       <div><label for="minP">Min per spot</label><input type="number" id="minP" step="1" inputmode="decimal"></div>
       <div><label for="maxP">Max per spot</label><input type="number" id="maxP" step="1" inputmode="decimal"></div>
       <div><label for="inc">Spots in steps of</label><input type="number" id="inc" min="1" step="1" inputmode="numeric"></div>
+      <div><label for="premAt">Premium at market value of</label><input type="number" id="premAt" step="1" inputmode="decimal"></div>
+      <div><label for="premMax">Premium items per game</label><input type="number" id="premMax" min="0" step="1" inputmode="numeric"></div>
+      <div><label for="gameMax">Max market value per game</label><input type="number" id="gameMax" step="1" inputmode="decimal"></div>
     </div>
-    <p class="hint">Spot price is the total markup ÷ spots, rounded up to the next whole dollar. Any rounding is extra on top of Remaining.</p>
+    <p class="hint">Premium and the per-game limit use market value. Spot price is the game's markup ÷ spots, rounded up to the next whole dollar; any rounding is extra on top of Remaining.</p>
 
-    <h3>Best breaks from your items</h3>
-    <div id="suggestions"></div>
-
-    <h3>Items in this break</h3>
+    <h3>Items to plan</h3>
     <div class="btns" style="margin-top:0;margin-bottom:6px">
       <button class="btn sm" id="selAll">Select all</button>
       <button class="btn sm" id="selNone">Select none</button>
     </div>
     <div id="picks"></div>
-    <div class="totals" id="selTotals"></div>
 
-    <h3>Spot options for this selection</h3>
-    <div id="spotOptions"></div>
-
-    <h3>Break text</h3>
-    <pre id="breakPreview"></pre>
+    <h3>Games</h3>
+    <div class="totals" id="gamesSummary" style="margin:0 0 8px"></div>
+    <div id="games"></div>
+    <div id="leftover"></div>
     <div class="btns">
-      <button class="btn primary" id="copyBreak">Copy break</button>
+      <button class="btn primary" id="copyGames">Copy all games</button>
     </div>
   </div>
 
@@ -236,7 +237,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 let items = store.get(KEY, []);
-let plan = Object.assign({ min: 20, max: 25, inc: 5, excluded: [] }, store.get(PKEY, {}));
+let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, excluded: [] }, store.get(PKEY, {}));
 let mode = 'total';
 let editingId = null;
 const save = () => store.set(KEY, items);
@@ -409,91 +410,129 @@ function bestOption(opts) {
   // fairest: least rounding extra, then more spots (cheaper per person)
   return opts.slice().sort((a, b) => a.extra - b.extra || b.spots - a.spots)[0];
 }
-function suggestions() {
-  const n = items.length;
-  if (!n) return { list: [], capped: false };
-  const capped = n > 16;
-  const pool = capped ? items.slice(0, 16) : items;
-  const res = [];
-  for (let mask = 1; mask < (1 << pool.length); mask++) {
-    const sel = pool.filter((_, i) => mask & (1 << i));
-    const t = sumSel(sel);
-    const opts = spotOptions(t.markup);
+const isPremium = it => num(plan.premAt) > 0 && calc(it).cost >= num(plan.premAt) - 1e-9;
+const MAX_PLAN = 14;
+
+// Split items into games: each game <= max market value, <= N premium items, and has a valid spot count.
+// Exact search over all ways to group the items: places the most items, then uses the fewest games,
+// then keeps the most Remaining (incl. rounding).
+function planGames(sel) {
+  const pool = sel.slice(0, MAX_PLAN), over = sel.slice(MAX_PLAN);
+  const n = pool.length, N = 1 << n;
+  const gameMax = num(plan.gameMax) > 0 ? num(plan.gameMax) : Infinity;
+  const premMax = String(plan.premMax).trim() === '' ? Infinity : Math.max(0, Math.floor(num(plan.premMax)));
+  const mk = pool.map(x => num(x.markup)), mv = pool.map(x => calc(x).cost), rm = pool.map(x => calc(x).remaining);
+  const pr = pool.map(x => isPremium(x) ? 1 : 0);
+  const sMk = new Float64Array(N), sMv = new Float64Array(N), sRm = new Float64Array(N);
+  const sPr = new Uint8Array(N), cnt = new Uint8Array(N);
+  const score = new Float64Array(N).fill(NaN), opt = new Array(N);
+  for (let m = 1; m < N; m++) {
+    const lb = m & -m, i = 31 - Math.clz32(lb), r = m ^ lb;
+    sMk[m] = sMk[r] + mk[i]; sMv[m] = sMv[r] + mv[i]; sRm[m] = sRm[r] + rm[i];
+    sPr[m] = sPr[r] + pr[i]; cnt[m] = cnt[r] + 1;
+    if (sMv[m] > gameMax + 1e-9 || sPr[m] > premMax) continue;
+    const opts = spotOptions(sMk[m]);
     if (!opts.length) continue;
     const o = bestOption(opts);
-    res.push({ ids: sel.map(x => x.id), t, o, profit: t.rem + o.extra });
+    opt[m] = { best: o, all: opts };
+    score[m] = cnt[m] * 1e12 - 1e9 + Math.round((sRm[m] + o.extra) * 100);
   }
-  res.sort((a, b) => b.profit - a.profit || b.ids.length - a.ids.length || a.o.extra - b.o.extra);
-  return { list: res.slice(0, 5), capped };
+  const f = new Float64Array(N), choice = new Int32Array(N);
+  for (let m = 1; m < N; m++) {
+    const lb = m & -m, rest = m ^ lb;
+    let best = f[rest], ch = -1;
+    for (let sub = rest; ; sub = (sub - 1) & rest) {
+      const S = sub | lb;
+      if (!isNaN(score[S])) { const v = score[S] + f[m ^ S]; if (v > best) { best = v; ch = S; } }
+      if (sub === 0) break;
+    }
+    f[m] = best; choice[m] = ch;
+  }
+  const games = [], left = [];
+  for (let m = N - 1; m; ) {
+    const lb = m & -m, c = choice[m];
+    if (c < 0) { left.push(31 - Math.clz32(lb)); m ^= lb; }
+    else {
+      const idx = []; for (let i = 0; i < n; i++) if (c & (1 << i)) idx.push(i);
+      games.push({ items: idx.map(i => pool[i]), first: idx[0], mk: sMk[c], mv: sMv[c], rm: sRm[c], ...opt[c] });
+      m ^= c;
+    }
+  }
+  games.sort((a, b) => a.first - b.first);
+  const leftover = left.sort((a, b) => a - b).map(i => {
+    const it = pool[i];
+    let why = 'doesn’t fit in a game with the other items under these rules';
+    if (mv[i] > gameMax + 1e-9) why = `market value ${money(mv[i])} is over the ${money(gameMax)} game limit`;
+    else if (pr[i] > premMax) why = 'premium items aren’t allowed (limit is 0)';
+    else if (!spotOptions(mk[i]).length && n === 1) why = 'no spot count fits the per-spot price range';
+    return { it, why };
+  });
+  over.forEach(it => leftover.push({ it, why: `only the first ${MAX_PLAN} selected items are planned at once` }));
+  return { games, leftover };
 }
 
-function breakText(sel, t, o) {
-  if (!sel.length) return '';
-  const head = o
-    ? `BREAK - ${o.spots} spots @ ${money(o.price)} each = ${money(o.collected)}`
-    : `BREAK - total markup ${money(t.markup)} (no spot count fits ${money(num(plan.min))}-${money(num(plan.max))})`;
-  const foot = [
-    `Total Market - ${money(t.cost)}`,
-    `Total Markup - ${money(t.markup)}`,
-    `Total Shipping - ${money(t.ship)}`,
-    `Total Remaining - ${money(t.rem + (o ? o.extra : 0))}` + (o && o.extra ? ` (incl. ${money(o.extra)} rounding)` : ''),
-  ];
-  return [head, '', sel.map(itemText).join('\n\n'), '', ...foot].join('\n');
+function gameText(g, k) {
+  const o = g.best, sh = g.items.reduce((a, x) => a + num(x.shipping), 0);
+  const prem = g.items.filter(isPremium);
+  return [
+    `GAME ${k} - ${o.spots} spots @ ${money(o.price)} each = ${money(o.collected)}`,
+    ...(prem.length ? [`Premium - ${prem.map(x => x.name.trim()).join(', ')}`] : []),
+    '',
+    g.items.map(itemText).join('\n\n'),
+    '',
+    `Total Market Value - ${money(g.mv)}`,
+    `Total Markup - ${money(g.mk)}`,
+    `Total Shipping - ${money(sh)}`,
+    `Total Remaining - ${money(g.rm + o.extra)}` + (o.extra ? ` (incl. ${money(o.extra)} rounding)` : ''),
+  ].join('\n');
 }
 
+let lastPlan = { games: [], leftover: [] };
 function renderPlanner() {
-  $('minP').value = plan.min; $('maxP').value = plan.max; $('inc').value = plan.inc;
-
-  const { list, capped } = suggestions();
-  const byId = Object.fromEntries(items.map(x => [x.id, x]));
-  $('suggestions').innerHTML = !items.length ? '<div class="empty">Add items to see break ideas.</div>'
-    : !list.length ? `<div class="empty">No combination of your items lands between ${money(num(plan.min))} and ${money(num(plan.max))} a spot.</div>`
-    : (capped ? '<p class="hint">Only the first 16 items are searched.</p>' : '') +
-      list.map((s, i) => `<div class="sugg">
-        <div class="head">
-          ${i === 0 ? '<span class="badge">Best</span>' : ''}
-          <span class="big">${s.o.spots} spots @ ${money(s.o.price)}</span>
-          <span class="meta">Collects ${money(s.o.collected)} · Remaining <b class="${s.profit < 0 ? 'neg' : 'pos'}">${money(s.profit)}</b>${s.o.extra ? ` (incl. ${money(s.o.extra)} rounding)` : ''}</span>
-        </div>
-        <div class="meta">${s.ids.length} of ${items.length} items: ${s.ids.map(id => esc(byId[id].name)).join(', ')}</div>
-        <div class="btns" style="margin-top:6px"><button class="btn sm" data-use="${i}">Use this</button></div>
-      </div>`).join('');
-  $('suggestions').querySelectorAll('[data-use]').forEach(b => b.addEventListener('click', () => {
-    const keep = new Set(list[+b.dataset.use].ids);
-    plan.excluded = items.filter(x => !keep.has(x.id)).map(x => x.id);
-    savePlan(); renderPlanner(); toast('Break selected');
-  }));
+  const keyOf = { minP: 'min', maxP: 'max', inc: 'inc', premAt: 'premAt', premMax: 'premMax', gameMax: 'gameMax' };
+  Object.entries(keyOf).forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = plan[k]; });
 
   const excl = new Set(plan.excluded);
   $('picks').innerHTML = items.length ? items.map(it => `<label class="pick">
       <input type="checkbox" data-pick="${it.id}" ${excl.has(it.id) ? '' : 'checked'}>
-      <span class="nm">${esc(headerLine(it))}</span>
-      <span class="amt">${money(num(it.markup))}</span>
+      <span class="nm">${esc(headerLine(it))} ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</span>
+      <span class="amt">${money(calc(it).cost)}</span>
     </label>`).join('') : '<div class="empty">No items yet.</div>';
 
   const sel = items.filter(x => !excl.has(x.id));
-  const t = sumSel(sel);
-  $('selTotals').innerHTML = sel.length
-    ? `<span>Items <b>${sel.length}</b></span><span>Markup <b>${money(t.markup)}</b></span><span>Remaining <b class="${t.rem < 0 ? 'neg' : 'pos'}">${money(t.rem)}</b></span>`
-    : '';
+  lastPlan = sel.length ? planGames(sel) : { games: [], leftover: [] };
+  const { games, leftover } = lastPlan;
+  const gMax = num(plan.gameMax);
 
-  const opts = spotOptions(t.markup);
-  const best = bestOption(opts);
-  if (!sel.length) $('spotOptions').innerHTML = '<div class="empty">Select items above.</div>';
-  else if (!opts.length) {
-    const inc = Math.max(1, Math.floor(num(plan.inc)));
-    const near = Math.max(inc, Math.round(t.markup / ((num(plan.min) + num(plan.max)) / 2) / inc) * inc);
-    $('spotOptions').innerHTML = `<p class="warn">No spot count in steps of ${inc} gives ${money(num(plan.min))}–${money(num(plan.max))} a spot for ${money(t.markup)}. Closest: ${near} spots at ${money(t.markup / near)} each. Add or remove an item, or try a suggestion above.</p>`;
-  } else {
-    $('spotOptions').innerHTML = `<div class="scroll"><table>
-      <thead><tr><th>Spots</th><th>Per spot</th><th>Collected</th><th>Rounding</th><th>Remaining</th></tr></thead>
-      <tbody>${opts.map(o => `<tr class="${o === best ? 'best' : ''}">
-        <td>${o.spots}${o === best ? ' ★' : ''}</td><td>${money(o.price)}</td><td>${money(o.collected)}</td>
-        <td>${money(o.extra)}</td><td class="${t.rem + o.extra < 0 ? 'neg' : 'pos'}">${money(t.rem + o.extra)}</td></tr>`).join('')}
-      </tbody></table></div><p class="hint">★ least rounding. Any row works.</p>`;
-  }
-  $('breakPreview').textContent = sel.length ? breakText(sel, t, best) : 'Select items to build the break text.';
+  const totRem = games.reduce((a, g) => a + g.rm + g.best.extra, 0);
+  $('gamesSummary').innerHTML = games.length
+    ? `<span>Games <b>${games.length}</b></span><span>Spots <b>${games.reduce((a, g) => a + g.best.spots, 0)}</b></span>
+       <span>Collects <b>${money(games.reduce((a, g) => a + g.best.collected, 0))}</b></span>
+       <span>Remaining <b class="${totRem < 0 ? 'neg' : 'pos'}">${money(totRem)}</b></span>` : '';
+
+  $('games').innerHTML = !sel.length ? '<div class="empty">Select items above.</div>'
+    : !games.length ? '<p class="warn">No game can be made from these items under the current rules.</p>'
+    : games.map((g, k) => {
+      const o = g.best, prem = g.items.filter(isPremium);
+      const others = g.all.filter(x => x !== o);
+      return `<div class="sugg game">
+        <div class="head">
+          <span class="big">Game ${k + 1}: ${o.spots} spots @ ${money(o.price)}</span>
+          <span class="meta">Collects ${money(o.collected)} · Remaining <b class="${g.rm + o.extra < 0 ? 'neg' : 'pos'}">${money(g.rm + o.extra)}</b>${o.extra ? ` (incl. ${money(o.extra)} rounding)` : ''}</span>
+        </div>
+        <div class="meta">Market value ${money(g.mv)}${gMax > 0 ? ` of ${money(gMax)}` : ''} · Markup ${money(g.mk)} · ${prem.length ? `Premium: ${esc(prem.map(x => x.name).join(', '))}` : 'No premium item'}</div>
+        <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</li>`).join('')}</ul>
+        ${others.length ? `<div class="hint">Also works: ${others.map(x => `${x.spots} @ ${money(x.price)}`).join(', ')}</div>` : ''}
+        <div class="btns" style="margin-top:6px"><button class="btn sm" data-game="${k}">Copy game ${k + 1}</button></div>
+      </div>`;
+    }).join('');
+
+  $('leftover').innerHTML = leftover.length
+    ? `<h3 class="warn">Not in a game (${leftover.length})</h3>` + leftover.map(l =>
+        `<div class="meta">• ${esc(headerLine(l.it))}: ${esc(l.why)}</div>`).join('')
+    : '';
 }
+const allGamesText = () => lastPlan.games.map((g, k) => gameText(g, k + 1)).join('\n\n----------\n\n');
 
 /* ---------- render ---------- */
 function render() {
@@ -505,7 +544,7 @@ function render() {
       const mk = it.mode === 'each' ? `${money(num(it.market))} each` : `${money(num(it.market))} total`;
       return `<div class="item${it.id === editingId ? ' editing' : ''}">
         <div class="body">
-          <div class="title">${esc(it.name)} <span class="meta">× ${qty}</span>${it.person ? ` <span class="who">· ${esc(it.person)}</span>` : ''}</div>
+          <div class="title">${esc(it.name)} <span class="meta">× ${qty}</span>${it.person ? ` <span class="who">· ${esc(it.person)}</span>` : ''} ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</div>
           <div class="meta">Market ${mk} (${money(cost)}) · Markup ${money(num(it.markup))} · Ship ${money(num(it.shipping))}</div>
           ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ''}
         </div>
@@ -579,13 +618,8 @@ $('importBtn').addEventListener('click', () => {
     (warnings.length ? '<br><span class="warn">Check these: ' + warnings.map(esc).join('<br>') + '</span>' : '');
 });
 
-['minP', 'maxP', 'inc'].forEach(id => $(id).addEventListener('input', () => {
-  plan.min = $('minP').value; plan.max = $('maxP').value; plan.inc = $('inc').value;
-  savePlan();
-  const ae = document.activeElement?.id;
-  renderPlanner();
-  if (ae) $(ae).focus();
-}));
+[['minP', 'min'], ['maxP', 'max'], ['inc', 'inc'], ['premAt', 'premAt'], ['premMax', 'premMax'], ['gameMax', 'gameMax']].forEach(([id, k]) =>
+  $(id).addEventListener('input', () => { plan[k] = $(id).value; savePlan(); render(); }));
 $('picks').addEventListener('change', e => {
   const id = e.target.dataset.pick; if (!id) return;
   const s = new Set(plan.excluded);
@@ -594,10 +628,11 @@ $('picks').addEventListener('change', e => {
 });
 $('selAll').addEventListener('click', () => { plan.excluded = []; savePlan(); renderPlanner(); });
 $('selNone').addEventListener('click', () => { plan.excluded = items.map(x => x.id); savePlan(); renderPlanner(); });
-$('copyBreak').addEventListener('click', () => {
-  const txt = $('breakPreview').textContent;
-  items.some(x => !plan.excluded.includes(x.id)) ? copy(txt, 'Break copied') : toast('Nothing selected');
+$('games').addEventListener('click', e => {
+  const b = e.target.closest('[data-game]'); if (!b) return;
+  const k = +b.dataset.game; copy(gameText(lastPlan.games[k], k + 1), `Game ${k + 1} copied`);
 });
+$('copyGames').addEventListener('click', () => lastPlan.games.length ? copy(allGamesText(), 'All games copied') : toast('No games to copy'));
 $('copyAll').addEventListener('click', () => items.length ? copy(allText(), 'All items copied') : toast('Nothing to copy'));
 
 let clearArmed = null;
