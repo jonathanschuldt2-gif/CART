@@ -198,11 +198,11 @@
       <div><label for="minP">Min per spot</label><input type="number" id="minP" step="1" inputmode="decimal"></div>
       <div><label for="maxP">Max per spot</label><input type="number" id="maxP" step="1" inputmode="decimal"></div>
       <div><label for="inc">Spots in steps of</label><input type="number" id="inc" min="1" step="1" inputmode="numeric"></div>
-      <div><label for="premAt">Premium at market value of</label><input type="number" id="premAt" step="1" inputmode="decimal"></div>
+      <div><label for="premAt">Premium at per-unit value of</label><input type="number" id="premAt" step="1" inputmode="decimal"></div>
       <div><label for="premMax">Premium items per game</label><input type="number" id="premMax" min="0" step="1" inputmode="numeric"></div>
       <div><label for="gameMax">Max market value per game</label><input type="number" id="gameMax" step="1" inputmode="decimal"></div>
     </div>
-    <p class="hint">Premium and the per-game limit use market value. Spot price is the game's markup ÷ spots, rounded up to the next whole dollar; any rounding is extra on top of Remaining.</p>
+    <p class="hint">Premium uses the market value of one unit (qty doesn’t make an item premium). The per-game limit uses the total market value of everything in the game. Spot price is the game's markup ÷ spots, rounded up to the next whole dollar; any rounding is extra on top of Remaining.</p>
 
     <h3>Items to plan</h3>
     <div class="btns" style="margin-top:0;margin-bottom:6px">
@@ -423,7 +423,12 @@ function bestOption(opts) {
   // fairest: least rounding extra, then more spots (cheaper per person)
   return opts.slice().sort((a, b) => a.extra - b.extra || b.spots - a.spots)[0];
 }
-const isPremium = it => num(plan.premAt) > 0 && calc(it).cost >= num(plan.premAt) - 1e-9;
+// Premium is judged per unit: 13 packs at $22 are 13 $22 items, not one $286 item.
+const unitValue = it => {
+  const q = Math.max(1, Math.floor(num(it.qty)));
+  return it.mode === 'each' ? num(it.market) : num(it.market) / q;
+};
+const isPremium = it => num(plan.premAt) > 0 && unitValue(it) >= num(plan.premAt) - 1e-9;
 const MAX_PLAN = 14;
 
 // Split items into games: each game <= max market value, <= N premium items, and has a valid spot count.
