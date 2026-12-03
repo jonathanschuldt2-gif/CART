@@ -246,6 +246,34 @@
   </div>
 
   <div class="card">
+    <h2>Game write-up</h2>
+    <details id="wuSettings">
+      <summary>Write-up settings</summary>
+      <div class="grid" style="margin-top:10px">
+        <div class="full"><label for="wu_tagline">Tagline</label><input type="text" id="wu_tagline"></div>
+        <div class="half"><label for="wu_redPrize">Redemption prize (blank = no redemption game)</label><input type="text" id="wu_redPrize" placeholder="e.g. Prismatic Evolutions Elite Trainer Box"></div>
+        <div class="half"><label for="wu_redAfter">Redemption runs after how many games</label><input type="text" id="wu_redAfter" placeholder="X"></div>
+        <div class="half"><label for="wu_payments">Payment methods (one per line)</label><textarea id="wu_payments" style="min-height:70px"></textarea></div>
+        <div class="half"><label for="wu_payNotes">Payment notes</label><textarea id="wu_payNotes" style="min-height:70px"></textarea></div>
+        <div class="full"><label for="wu_randomizer">Randomizer link</label><input type="text" id="wu_randomizer"></div>
+        <label class="pick half"><input type="checkbox" id="wu_shipIncl"> <span class="nm">Say shipping is included</span></label>
+        <label class="pick half"><input type="checkbox" id="wu_priority"> <span class="nm">Priority note for people who missed last time</span></label>
+      </div>
+    </details>
+    <div class="seg" id="wuPicker" style="margin-top:12px"></div>
+    <div id="wuBox" hidden>
+      <p class="hint" style="margin:8px 0 6px">Prizes get evenly spaced winning spots, best prize first. Edit the text freely before copying.</p>
+      <textarea id="wuText" style="min-height:420px"></textarea>
+      <p class="hint warn" id="wuDirtyMsg" hidden>You edited this text, so it won’t update when the game changes. Regenerate to rebuild it.</p>
+      <div class="btns">
+        <button class="btn primary" id="wuCopy">Copy write-up</button>
+        <button class="btn" id="wuRegen">Regenerate</button>
+      </div>
+    </div>
+    <p class="hint" id="wuEmpty">Plan some games above to write them up.</p>
+  </div>
+
+  <div class="card">
     <h2>Copy-paste text (all items)</h2>
     <pre id="preview"></pre>
     <div class="btns">
@@ -635,6 +663,97 @@ function gameText(g, k) {
 }
 
 let lastPlan = { games: [], leftover: [] };
+/* ---------- write-up ---------- */
+const WU_DEFAULT = {
+  tagline: 'Once they’re gone, they’re gone. Grab your spot before it fills!',
+  redPrize: '', redAfter: '',
+  priority: true, shipIncl: true,
+  payments: 'PayPal\nVenmo',
+  payNotes: '⚠️ **FNF (Friends & Family) ONLY**\n⚠️ **NO NOTES** on the payment, please leave the note blank. On Venmo, a random emoji is okay.\n\n📸 **After payment, DM me a screenshot showing it’s paid.**',
+  randomizer: 'https://www.random.org/lists/',
+};
+plan.wu = Object.assign({}, WU_DEFAULT, plan.wu || {});
+let wuGame = -1, wuDirty = false;
+
+// Winning spots spread evenly: 1, then evenly up to the last spot (3 prizes in 20 spots -> 1, 10, 20).
+function winSpots(P, N) {
+  const out = [];
+  for (let i = 0; i < P; i++) {
+    const want = i === 0 ? 1 : (P === 1 ? 1 : Math.round(i * N / (P - 1)));
+    out.push(Math.min(N, Math.max(want, (out[i - 1] || 0) + 1)));
+  }
+  return out;
+}
+function spotRanges(nums) {
+  const r = [];
+  for (let i = 0; i < nums.length; ) {
+    let j = i; while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    r.push(i === j ? `${nums[i]}` : `${nums[i]}-${nums[j]}`); i = j + 1;
+  }
+  return r.length > 1 ? r.slice(0, -1).join(', ') + ' and ' + r[r.length - 1] : (r[0] || '');
+}
+
+function writeup(g) {
+  const o = g.best, w = plan.wu;
+  if (!o) return 'This game doesn’t have a valid spot count yet, so there’s no write-up.';
+  const N = o.spots;
+  const prizes = [];
+  g.items.forEach(c => { const n = (c.name || '').trim(); for (let i = 0; i < calc(c).qty; i++) prizes.push(n); });
+  const spots = winSpots(prizes.length, N);
+  const medal = i => ['🥇', '🥈', '🥉'][i] || '🏅';
+  const titleParts = g.items.map(c => { const q = calc(c).qty, n = (c.name || '').trim().toUpperCase(); return q > 1 ? `${q}X ${n}` : n; });
+  const red = (w.redPrize || '').trim(), after = String(w.redAfter || '').trim() || 'X';
+  const losers = []; for (let s = 1; s <= N; s++) if (!spots.includes(s)) losers.push(s);
+  const pays = (w.payments || '').split('\n').map(x => x.trim()).filter(Boolean);
+  const L = [];
+  L.push(`# 🔥🎴 ${titleParts.join(' + ')} BREAK GAME 🎴🔥`, '');
+  if ((w.tagline || '').trim()) L.push(w.tagline.trim(), '');
+  L.push('## 🏆 WHAT YOU COULD WIN');
+  prizes.forEach((p, i) => L.push(`${medal(i)} **Spot ${spots[i]}:** ${p}`));
+  if (red) L.push(`🔁 **Redemption Game:** ${red}`);
+  if (w.shipIncl) L.push('📦 **Shipping is INCLUDED!**');
+  L.push('', `## 💸 ONLY ${money(o.price)} A SPOT`,
+    `${N} spots per game. Every spot has a real shot at ${prizes.length > 1 ? 'a prize' : 'the prize'}` +
+    (red ? ', and if you miss the main game, you get a **second chance** in the Redemption Game.' : '.'), '');
+  L.push('## 📩 HOW TO ENTER', '**DM me to claim your spot!**');
+  if (w.priority) L.push('*(Priority goes to anyone who didn’t get to participate last time.)*');
+  if (pays.length) L.push('', '**💳 Payment Methods**', ...pays.map(x => `- ${x}`));
+  if ((w.payNotes || '').trim()) L.push('', w.payNotes.trim());
+  L.push('', '## 📋 SPOTS');
+  for (let s = 1; s <= N; s++) L.push(`${s}.`);
+  L.push('', '## 🎲 HOW IT WORKS', '**Main Game**',
+    `1. The game runs as soon as all ${N} spots are filled and paid.`,
+    `2. The list goes into the randomizer: ${(w.randomizer || '').trim() || 'https://www.random.org/lists/'}`,
+    '3. The Discord bot is asked for a number (X) no more than 1 minute before we randomize.',
+    '4. We randomize the list X times, **recorded start to finish** so everything is fair.',
+    '5. The final list decides the winners:',
+    ...prizes.map((p, i) => `   - ${medal(i)} Spot ${spots[i]} of the list wins the ${p}`),
+    '6. The whole game is completed within 2 minutes of the bot being asked.');
+  if (red) L.push('', '**🔁 REDEMPTION GAME: Lose and you still have a shot!**',
+    `- Spots ${spotRanges(losers)} from this game are recorded and added to the redemption pool.`,
+    `- The redemption game runs after ${after} total games have been played.`,
+    `- The winner takes home a **${red}**.`);
+  L.push('', '## ✅ RULES',
+    '- First come, first served. Spots are confirmed once payment is received.',
+    `- The game does not run until all ${N} spots are filled.`,
+    '- Every game is recorded and posted in this channel.',
+    '- Winners are announced here and tagged.', '',
+    '🚨 **DM to claim your spot now!** 🚨');
+  return L.join('\n');
+}
+
+function renderWriteup(force) {
+  const games = lastPlan.games;
+  ['tagline', 'redPrize', 'redAfter', 'payments', 'payNotes', 'randomizer'].forEach(k => { const el = $('wu_' + k); if (document.activeElement !== el) el.value = plan.wu[k]; });
+  $('wu_priority').checked = !!plan.wu.priority; $('wu_shipIncl').checked = !!plan.wu.shipIncl;
+  if (wuGame >= games.length) wuGame = games.length ? 0 : -1;
+  $('wuPicker').innerHTML = games.map((g, k) => `<button type="button" data-wu="${k}" class="${k === wuGame ? 'on' : ''}">Game ${k + 1}</button>`).join('');
+  $('wuBox').hidden = wuGame < 0;
+  if (wuGame < 0) return;
+  if (force || !wuDirty) { $('wuText').value = writeup(games[wuGame]); wuDirty = false; }
+  $('wuDirtyMsg').hidden = !wuDirty;
+}
+
 function renderPricing() {
   [['mkPct', 'mkPct'], ['mkRound', 'mkRound'], ['defShip', 'defShip']].forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = plan[k]; });
   $('pctLbl').textContent = num(plan.mkPct);
@@ -683,7 +802,7 @@ function renderPlanner() {
         <div class="meta">Market value ${money(g.mv)}${gMax > 0 ? ` of ${money(gMax)}` : ''} · Markup ${money(g.mk)} · ${prem.length ? `Premium: ${esc(prem.map(x => x.name).join(', '))}` : 'No premium item'}</div>
         <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</li>`).join('')}</ul>
         ${others.length ? `<div class="hint">Also works: ${others.map(x => `${x.spots} @ ${money(x.price)}`).join(', ')}</div>` : ''}
-        <div class="btns" style="margin-top:6px"><button class="btn sm" data-game="${k}">Copy game ${k + 1}</button></div>
+        <div class="btns" style="margin-top:6px"><button class="btn sm" data-game="${k}">Copy game ${k + 1}</button> <button class="btn sm" data-wugo="${k}">Write-up</button></div>
       </div>`;
     }).join('');
 
@@ -691,6 +810,9 @@ function renderPlanner() {
     ? `<h3 class="warn">Not in a game (${leftover.length})</h3>` + leftover.map(l =>
         `<div class="meta">• ${esc(headerLine(l.it))}: ${esc(l.why)}</div>`).join('')
     : '';
+  if (wuGame < 0 && lastPlan.games.length) wuGame = 0;
+  $('wuEmpty').hidden = !!lastPlan.games.length;
+  renderWriteup(false);
 }
 const allGamesText = () => lastPlan.games.map((g, k) => gameText(g, k + 1)).join('\n\n----------\n\n');
 
@@ -813,9 +935,19 @@ $('picks').addEventListener('change', e => {
 $('selAll').addEventListener('click', () => { plan.excluded = []; savePlan(); renderPlanner(); });
 $('selNone').addEventListener('click', () => { plan.excluded = items.map(x => x.id); savePlan(); renderPlanner(); });
 $('games').addEventListener('click', e => {
+  const w = e.target.closest('[data-wugo]');
+  if (w) { wuGame = +w.dataset.wugo; renderWriteup(true); $('wuText').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   const b = e.target.closest('[data-game]'); if (!b) return;
   const k = +b.dataset.game; copy(gameText(lastPlan.games[k], k + 1), `Game ${k + 1} copied`);
 });
+$('wuPicker').addEventListener('click', e => { const b = e.target.closest('[data-wu]'); if (!b) return; wuGame = +b.dataset.wu; renderWriteup(true); });
+$('wuText').addEventListener('input', () => { wuDirty = true; $('wuDirtyMsg').hidden = false; });
+$('wuRegen').addEventListener('click', () => { renderWriteup(true); toast('Write-up rebuilt'); });
+$('wuCopy').addEventListener('click', () => wuGame >= 0 ? copy($('wuText').value, `Game ${wuGame + 1} write-up copied`) : toast('No game selected'));
+['tagline', 'redPrize', 'redAfter', 'payments', 'payNotes', 'randomizer'].forEach(k =>
+  $('wu_' + k).addEventListener('input', () => { plan.wu[k] = $('wu_' + k).value; savePlan(); renderWriteup(false); }));
+['priority', 'shipIncl'].forEach(k =>
+  $('wu_' + k).addEventListener('change', () => { plan.wu[k] = $('wu_' + k).checked; savePlan(); renderWriteup(false); }));
 $('copyGames').addEventListener('click', () => lastPlan.games.length ? copy(allGamesText(), 'All games copied') : toast('No games to copy'));
 $('copyAll').addEventListener('click', () => items.length ? copy(allText(), 'All items copied') : toast('Nothing to copy'));
 
