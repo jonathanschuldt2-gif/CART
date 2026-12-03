@@ -7,20 +7,24 @@
 <style>
   :root {
     --bg: #f6f7f9; --card: #fff; --text: #1d2430; --muted: #667085;
-    --border: #d9dee6; --accent: #2f6fde; --pos: #157f3b; --neg: #c0362c;
+    --border: #d9dee6; --accent: #2f6fde; --pos: #157f3b; --neg: #c0362c; --warn: #9a6700;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #14171c; --card: #1d2128; --text: #e7eaf0; --muted: #9aa3b2;
-      --border: #333a45; --accent: #6b9cf5; --pos: #4cc27a; --neg: #f07167;
+      --border: #333a45; --accent: #6b9cf5; --pos: #4cc27a; --neg: #f07167; --warn: #e3b341;
     }
   }
-  * { box-sizing: border-box; }
+  :root[data-theme=light] { --bg: #f6f7f9; --card: #fff; --text: #1d2430; --muted: #667085;
+    --border: #d9dee6; --accent: #2f6fde; --pos: #157f3b; --neg: #c0362c; --warn: #9a6700; }
+  :root[data-theme=dark] { --bg: #14171c; --card: #1d2128; --text: #e7eaf0; --muted: #9aa3b2;
+    --border: #333a45; --accent: #6b9cf5; --pos: #4cc27a; --neg: #f07167; --warn: #e3b341; }
+  * { box-sizing: border-box; min-width: 0; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
     font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
-  .wrap { max-width: 760px; margin: 0 auto; padding: 16px; }
+  .wrap { max-width: 780px; margin: 0 auto; padding: 16px; }
   h1 { font-size: 1.35rem; margin: 4px 0 2px; }
   .sub { color: var(--muted); margin: 0 0 16px; font-size: .9rem; }
   .card {
@@ -28,21 +32,22 @@
     border-radius: 10px; padding: 14px; margin-bottom: 14px;
   }
   h2 { font-size: 1rem; margin: 0 0 10px; }
-  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  h3 { font-size: .9rem; margin: 14px 0 6px; }
+  .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   .grid .full { grid-column: 1 / -1; }
   .grid .half { grid-column: span 2; }
-  @media (max-width: 560px) {
-    .grid { grid-template-columns: 1fr 1fr; }
-  }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr 1fr; } }
   label { display: block; font-size: .78rem; color: var(--muted); margin-bottom: 3px; }
-  input[type=text], input[type=number] {
-    width: 100%; padding: 8px 9px; font: inherit; color: var(--text);
+  input[type=text], input[type=number], textarea {
+    width: 100%; padding: 8px 9px; font: inherit; font-size: 16px; color: var(--text);
     background: var(--bg); border: 1px solid var(--border); border-radius: 7px;
   }
-  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  textarea { min-height: 140px; font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .seg { display: flex; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; }
   .seg button {
-    flex: 1; border: 0; padding: 8px 0; font: inherit; cursor: pointer;
+    flex: 1; border: 0; padding: 9px 0; font: inherit; cursor: pointer;
     background: var(--bg); color: var(--muted);
   }
   .seg button.on { background: var(--accent); color: #fff; }
@@ -50,14 +55,15 @@
     display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline;
     margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border);
   }
-  .live .big { font-size: 1.4rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .live .hint { color: var(--muted); font-size: .85rem; }
-  .pos { color: var(--pos); } .neg { color: var(--neg); }
+  .big { font-size: 1.4rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .hint { color: var(--muted); font-size: .85rem; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); } .warn { color: var(--warn); }
   .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   button.btn {
     font: inherit; padding: 8px 14px; border-radius: 7px; cursor: pointer;
     border: 1px solid var(--border); background: var(--card); color: var(--text);
   }
+  button.btn:disabled { opacity: .45; cursor: default; }
   button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   button.danger { color: var(--neg); }
   button.sm { padding: 4px 9px; font-size: .82rem; }
@@ -66,13 +72,14 @@
     margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: flex-start;
   }
   .item.editing { border-color: var(--accent); }
-  .item .body { flex: 1; min-width: 0; }
-  .item .title { font-weight: 600; overflow-wrap: anywhere; }
-  .item .meta { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
-  .item .rem { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .item .body { flex: 1; }
+  .title { font-weight: 600; overflow-wrap: anywhere; }
+  .meta { color: var(--muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+  .who { color: var(--accent); font-weight: 600; }
+  .rem { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .item .acts { flex-basis: 100%; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; margin-top: 4px; }
   .empty { color: var(--muted); text-align: center; padding: 14px; }
-  .totals { display: flex; gap: 18px; flex-wrap: wrap; font-size: .9rem; color: var(--muted); margin-top: 6px; }
+  .totals { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: .9rem; color: var(--muted); margin-top: 6px; }
   .totals b { color: var(--text); font-variant-numeric: tabular-nums; }
   pre {
     white-space: pre-wrap; margin: 0; padding: 12px; border-radius: 8px;
@@ -80,6 +87,22 @@
     font: 13.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     max-height: 420px; overflow: auto;
   }
+  details > summary { cursor: pointer; font-weight: 600; }
+  .pick { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
+  .pick:last-child { border-bottom: 0; }
+  .pick input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); }
+  .pick .nm { flex: 1; overflow-wrap: anywhere; }
+  .pick .amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 6px; text-align: right; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { font-size: .78rem; color: var(--muted); font-weight: 500; }
+  th:first-child, td:first-child { text-align: left; }
+  tr.best td { font-weight: 650; }
+  .scroll { overflow-x: auto; }
+  .sugg { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+  .sugg .head { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+  .sugg .head .big { font-size: 1.1rem; }
+  .badge { font-size: .75rem; padding: 2px 8px; border-radius: 10px; background: var(--accent); color: #fff; }
   .toast {
     position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
     background: var(--text); color: var(--bg); padding: 8px 16px; border-radius: 20px;
@@ -96,9 +119,14 @@
   <div class="card">
     <h2 id="formTitle">Add item</h2>
     <div class="grid">
-      <div class="full">
+      <div class="half">
         <label for="name">Product</label>
         <input type="text" id="name" placeholder="e.g. Ascended Heroes Tin (4 pack tin)">
+      </div>
+      <div class="half">
+        <label for="person">Person</label>
+        <input type="text" id="person" list="people" placeholder="e.g. Jack">
+        <datalist id="people"></datalist>
       </div>
       <div>
         <label for="qty">Qty</label>
@@ -140,13 +168,56 @@
   </div>
 
   <div class="card">
-    <h2>Items</h2>
-    <div id="list"></div>
-    <div class="totals" id="totals"></div>
+    <details id="importBox">
+      <summary>Import from text</summary>
+      <p class="hint">Paste items in the copy-paste format (blank line between items). Remaining is recalculated; if a pasted Remaining doesn't match, it's flagged.</p>
+      <textarea id="importText" placeholder="3x Ascended Heroes Tin (4 pack tin) - Jack&#10;Market Value - $117&#10;Markup - $135&#10;Shipping - $10&#10;Remaining - $8"></textarea>
+      <div class="btns">
+        <button class="btn primary" id="importBtn">Add to list</button>
+      </div>
+      <div id="importMsg" class="hint" style="margin-top:8px"></div>
+    </details>
   </div>
 
   <div class="card">
-    <h2>Copy-paste text</h2>
+    <h2>Items</h2>
+    <div id="list"></div>
+    <div class="totals" id="totals"></div>
+    <div class="totals" id="byPerson"></div>
+  </div>
+
+  <div class="card">
+    <h2>Plan a break</h2>
+    <div class="grid3">
+      <div><label for="minP">Min per spot</label><input type="number" id="minP" step="1" inputmode="decimal"></div>
+      <div><label for="maxP">Max per spot</label><input type="number" id="maxP" step="1" inputmode="decimal"></div>
+      <div><label for="inc">Spots in steps of</label><input type="number" id="inc" min="1" step="1" inputmode="numeric"></div>
+    </div>
+    <p class="hint">Spot price is the total markup ÷ spots, rounded up to the next whole dollar. Any rounding is extra on top of Remaining.</p>
+
+    <h3>Best breaks from your items</h3>
+    <div id="suggestions"></div>
+
+    <h3>Items in this break</h3>
+    <div class="btns" style="margin-top:0;margin-bottom:6px">
+      <button class="btn sm" id="selAll">Select all</button>
+      <button class="btn sm" id="selNone">Select none</button>
+    </div>
+    <div id="picks"></div>
+    <div class="totals" id="selTotals"></div>
+
+    <h3>Spot options for this selection</h3>
+    <div id="spotOptions"></div>
+
+    <h3>Break text</h3>
+    <pre id="breakPreview"></pre>
+    <div class="btns">
+      <button class="btn primary" id="copyBreak">Copy break</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Copy-paste text (all items)</h2>
     <pre id="preview"></pre>
     <div class="btns">
       <button class="btn primary" id="copyAll">Copy all</button>
@@ -157,29 +228,33 @@
 <div class="toast" id="toast"></div>
 
 <script>
-const KEY = 'breakCalc.items.v1';
+{
+const KEY = 'breakCalc.items.v1', PKEY = 'breakCalc.plan.v1';
 const $ = id => document.getElementById(id);
-let items = load();
+const store = {
+  get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+let items = store.get(KEY, []);
+let plan = Object.assign({ min: 20, max: 25, inc: 5, excluded: [] }, store.get(PKEY, {}));
 let mode = 'total';
 let editingId = null;
+const save = () => store.set(KEY, items);
+const savePlan = () => store.set(PKEY, plan);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-function load() {
-  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
-}
-function save() { try { localStorage.setItem(KEY, JSON.stringify(items)); } catch {} }
-
-const num = v => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
 const money = v => {
-  const r = Math.round(v * 100) / 100;
-  const s = Number.isInteger(r) ? String(Math.abs(r)) : Math.abs(r).toFixed(2);
+  const r = Math.round(v * 100) / 100, a = Math.abs(r);
+  const s = Number.isInteger(r) ? a.toLocaleString('en-US') : a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (r < 0 ? '-$' : '$') + s;
 };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 function calc(it) {
   const qty = Math.max(0, Math.floor(num(it.qty)));
   const cost = it.mode === 'each' ? num(it.market) * qty : num(it.market);
   const remaining = num(it.markup) - cost - num(it.shipping);
-  // Most units you can include before Remaining drops below $0 (per-item pricing only)
   let maxQty = null;
   if (it.mode === 'each' && num(it.market) > 0) {
     maxQty = Math.max(0, Math.floor((num(it.markup) - num(it.shipping)) / num(it.market) + 1e-9));
@@ -187,28 +262,70 @@ function calc(it) {
   return { qty, cost, remaining, maxQty };
 }
 
-function itemText(it) {
-  const { qty, remaining } = calc(it);
+function headerLine(it) {
+  const { qty } = calc(it);
   const name = (it.name || 'Untitled').trim();
+  const who = (it.person || '').trim();
+  const base = it.mode === 'each' ? `${name} x ${qty}` : (qty > 1 ? `${qty}x ${name}` : name);
+  return who ? `${base} - ${who}` : base;
+}
+function itemText(it) {
   const note = (it.note || '').trim();
-  const lines = [];
-  if (it.mode === 'each') {
-    lines.push(`${name} x ${qty}`);
-    lines.push(`Market - ${money(num(it.market))} EACH` + (note ? `  ${note}` : ''));
-  } else {
-    lines.push(qty > 1 ? `${qty}x ${name}` : name);
-    lines.push(`Market Value - ${money(num(it.market))}` + (note ? `  ${note}` : ''));
-  }
-  lines.push(`Markup - ${money(num(it.markup))}`);
-  lines.push(`Shipping - ${money(num(it.shipping))}`);
-  lines.push(`Remaining - ${money(remaining)}`);
-  return lines.join('\n');
+  const mkt = it.mode === 'each'
+    ? `Market - ${money(num(it.market))} EACH`
+    : `Market Value - ${money(num(it.market))}`;
+  return [
+    headerLine(it),
+    mkt + (note ? `  ${note}` : ''),
+    `Markup - ${money(num(it.markup))}`,
+    `Shipping - ${money(num(it.shipping))}`,
+    `Remaining - ${money(calc(it).remaining)}`,
+  ].join('\n');
 }
 const allText = () => items.map(itemText).join('\n\n');
 
+/* ---------- import ---------- */
+function parseText(txt) {
+  const out = [], warnings = [];
+  const blocks = txt.replace(/\r/g, '').split(/\n\s*\n/).map(b => b.split('\n').map(l => l.trim()).filter(Boolean)).filter(b => b.length);
+  for (const lines of blocks) {
+    let header = lines[0], person = '', qty = 1, mode = 'total', suffixQty = false;
+    const pm = header.match(/^(.*\S)\s+[-–—]\s+(.+)$/);
+    if (pm && !/^(market|markup|shipping|remaining)\b/i.test(header)) { header = pm[1]; person = pm[2].trim(); }
+    let name = header;
+    const pre = name.match(/^(\d+)\s*x\s+(.+)$/i);
+    const suf = name.match(/^(.+?)\s+x\s*(\d+)$/i);
+    if (pre) { qty = +pre[1]; name = pre[2]; }
+    else if (suf) { name = suf[1]; qty = +suf[2]; suffixQty = true; }
+    const it = { id: newId(), name: name.trim(), person, qty, mode, market: '', markup: '', shipping: '', note: '' };
+    let stated = null;
+    for (const line of lines.slice(1)) {
+      const m = line.match(/^(market value|market|markup|shipping|remaining)\s*[-:–—]?\s*(-?)\s*\$?\s*([\d,]*\.?\d+)\s*(.*)$/i);
+      if (!m) { it.note = [it.note, line].filter(Boolean).join(' '); continue; }
+      const key = m[1].toLowerCase(), val = (m[2] ? -1 : 1) * num(m[3]);
+      let rest = m[4].trim();
+      if (key.startsWith('market')) {
+        it.market = val;
+        if (/^each\b/i.test(rest)) { it.mode = 'each'; rest = rest.replace(/^each\b\s*/i, ''); }
+        if (rest) it.note = rest;
+      } else if (key === 'markup') it.markup = val;
+      else if (key === 'shipping') it.shipping = val;
+      else if (key === 'remaining') stated = val;
+    }
+    if (suffixQty && it.mode !== 'each') { /* "Name x 4" without EACH: keep qty, treat price as total */ }
+    const r = calc(it).remaining;
+    if (stated !== null && Math.abs(stated - r) > 0.005) {
+      warnings.push(`${headerLine(it)}: pasted Remaining ${money(stated)}, calculated ${money(r)}`);
+    }
+    if (it.name) out.push(it);
+  }
+  return { out, warnings };
+}
+
+/* ---------- form ---------- */
 function readForm() {
   return {
-    name: $('name').value, qty: $('qty').value, market: $('market').value,
+    name: $('name').value, person: $('person').value, qty: $('qty').value, market: $('market').value,
     mode, markup: $('markup').value, shipping: $('shipping').value, note: $('note').value,
   };
 }
@@ -217,7 +334,6 @@ function setMode(m) {
   document.querySelectorAll('#mode button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   updateLive();
 }
-
 function updateLive() {
   const it = readForm();
   const { cost, remaining, maxQty } = calc(it);
@@ -225,39 +341,32 @@ function updateLive() {
   el.textContent = money(remaining);
   el.className = 'big ' + (remaining < 0 ? 'neg' : remaining > 0 ? 'pos' : '');
   $('liveCost').textContent = `Market cost ${money(cost)}`;
-  $('liveHint').textContent = maxQty !== null
-    ? `Break-even: up to ${maxQty} at ${money(num(it.markup))} markup` : '';
+  $('liveHint').textContent = maxQty !== null ? `Break-even: up to ${maxQty} at ${money(num(it.markup))} markup` : '';
 }
-
 function resetForm() {
   editingId = null;
-  $('name').value = ''; $('qty').value = 1; $('market').value = '';
-  $('markup').value = ''; $('note').value = '';
-  // shipping is kept for the next item
+  ['name', 'market', 'markup', 'note'].forEach(id => $(id).value = '');
+  $('qty').value = 1;
+  // person and shipping are kept for the next item
   $('formTitle').textContent = 'Add item';
   $('saveBtn').textContent = 'Add item';
   $('cancelBtn').hidden = true;
   updateLive();
 }
-
 function submit() {
   const it = readForm();
   if (!it.name.trim()) { $('name').focus(); toast('Enter a product name'); return; }
   if (editingId) {
     const i = items.findIndex(x => x.id === editingId);
     if (i >= 0) items[i] = { ...it, id: editingId };
-  } else {
-    items.push({ ...it, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
-  }
+  } else items.push({ ...it, id: newId() });
   save(); resetForm(); render();
   $('name').focus();
 }
-
 function edit(id) {
   const it = items.find(x => x.id === id); if (!it) return;
   editingId = id;
-  $('name').value = it.name; $('qty').value = it.qty; $('market').value = it.market;
-  $('markup').value = it.markup; $('shipping').value = it.shipping; $('note').value = it.note || '';
+  ['name', 'person', 'qty', 'market', 'markup', 'shipping', 'note'].forEach(k => $(k).value = it[k] ?? '');
   setMode(it.mode || 'total');
   $('formTitle').textContent = 'Edit item';
   $('saveBtn').textContent = 'Save changes';
@@ -265,7 +374,6 @@ function edit(id) {
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-
 function move(id, d) {
   const i = items.findIndex(x => x.id === id), j = i + d;
   if (i < 0 || j < 0 || j >= items.length) return;
@@ -278,62 +386,176 @@ function del(id) {
   save(); render();
 }
 
+/* ---------- break planner ---------- */
+function spotOptions(totalMarkup) {
+  const min = num(plan.min), max = num(plan.max), inc = Math.max(1, Math.floor(num(plan.inc)));
+  const opts = [];
+  if (totalMarkup <= 0 || max <= 0 || min > max) return opts;
+  const lo = Math.max(inc, Math.ceil(totalMarkup / max / inc) * inc);
+  for (let n = lo; n <= Math.floor(totalMarkup / Math.max(min, 0.01)) + inc; n += inc) {
+    const price = Math.ceil(totalMarkup / n - 1e-9);
+    if (price >= min && price <= max) opts.push({ spots: n, price, collected: price * n, extra: price * n - totalMarkup });
+  }
+  return opts;
+}
+function sumSel(sel) {
+  return sel.reduce((a, it) => {
+    const c = calc(it);
+    a.markup += num(it.markup); a.cost += c.cost; a.ship += num(it.shipping); a.rem += c.remaining;
+    return a;
+  }, { markup: 0, cost: 0, ship: 0, rem: 0 });
+}
+function bestOption(opts) {
+  // fairest: least rounding extra, then more spots (cheaper per person)
+  return opts.slice().sort((a, b) => a.extra - b.extra || b.spots - a.spots)[0];
+}
+function suggestions() {
+  const n = items.length;
+  if (!n) return { list: [], capped: false };
+  const capped = n > 16;
+  const pool = capped ? items.slice(0, 16) : items;
+  const res = [];
+  for (let mask = 1; mask < (1 << pool.length); mask++) {
+    const sel = pool.filter((_, i) => mask & (1 << i));
+    const t = sumSel(sel);
+    const opts = spotOptions(t.markup);
+    if (!opts.length) continue;
+    const o = bestOption(opts);
+    res.push({ ids: sel.map(x => x.id), t, o, profit: t.rem + o.extra });
+  }
+  res.sort((a, b) => b.profit - a.profit || b.ids.length - a.ids.length || a.o.extra - b.o.extra);
+  return { list: res.slice(0, 5), capped };
+}
+
+function breakText(sel, t, o) {
+  if (!sel.length) return '';
+  const head = o
+    ? `BREAK - ${o.spots} spots @ ${money(o.price)} each = ${money(o.collected)}`
+    : `BREAK - total markup ${money(t.markup)} (no spot count fits ${money(num(plan.min))}-${money(num(plan.max))})`;
+  const foot = [
+    `Total Market - ${money(t.cost)}`,
+    `Total Markup - ${money(t.markup)}`,
+    `Total Shipping - ${money(t.ship)}`,
+    `Total Remaining - ${money(t.rem + (o ? o.extra : 0))}` + (o && o.extra ? ` (incl. ${money(o.extra)} rounding)` : ''),
+  ];
+  return [head, '', sel.map(itemText).join('\n\n'), '', ...foot].join('\n');
+}
+
+function renderPlanner() {
+  $('minP').value = plan.min; $('maxP').value = plan.max; $('inc').value = plan.inc;
+
+  const { list, capped } = suggestions();
+  const byId = Object.fromEntries(items.map(x => [x.id, x]));
+  $('suggestions').innerHTML = !items.length ? '<div class="empty">Add items to see break ideas.</div>'
+    : !list.length ? `<div class="empty">No combination of your items lands between ${money(num(plan.min))} and ${money(num(plan.max))} a spot.</div>`
+    : (capped ? '<p class="hint">Only the first 16 items are searched.</p>' : '') +
+      list.map((s, i) => `<div class="sugg">
+        <div class="head">
+          ${i === 0 ? '<span class="badge">Best</span>' : ''}
+          <span class="big">${s.o.spots} spots @ ${money(s.o.price)}</span>
+          <span class="meta">Collects ${money(s.o.collected)} · Remaining <b class="${s.profit < 0 ? 'neg' : 'pos'}">${money(s.profit)}</b>${s.o.extra ? ` (incl. ${money(s.o.extra)} rounding)` : ''}</span>
+        </div>
+        <div class="meta">${s.ids.length} of ${items.length} items: ${s.ids.map(id => esc(byId[id].name)).join(', ')}</div>
+        <div class="btns" style="margin-top:6px"><button class="btn sm" data-use="${i}">Use this</button></div>
+      </div>`).join('');
+  $('suggestions').querySelectorAll('[data-use]').forEach(b => b.addEventListener('click', () => {
+    const keep = new Set(list[+b.dataset.use].ids);
+    plan.excluded = items.filter(x => !keep.has(x.id)).map(x => x.id);
+    savePlan(); renderPlanner(); toast('Break selected');
+  }));
+
+  const excl = new Set(plan.excluded);
+  $('picks').innerHTML = items.length ? items.map(it => `<label class="pick">
+      <input type="checkbox" data-pick="${it.id}" ${excl.has(it.id) ? '' : 'checked'}>
+      <span class="nm">${esc(headerLine(it))}</span>
+      <span class="amt">${money(num(it.markup))}</span>
+    </label>`).join('') : '<div class="empty">No items yet.</div>';
+
+  const sel = items.filter(x => !excl.has(x.id));
+  const t = sumSel(sel);
+  $('selTotals').innerHTML = sel.length
+    ? `<span>Items <b>${sel.length}</b></span><span>Markup <b>${money(t.markup)}</b></span><span>Remaining <b class="${t.rem < 0 ? 'neg' : 'pos'}">${money(t.rem)}</b></span>`
+    : '';
+
+  const opts = spotOptions(t.markup);
+  const best = bestOption(opts);
+  if (!sel.length) $('spotOptions').innerHTML = '<div class="empty">Select items above.</div>';
+  else if (!opts.length) {
+    const inc = Math.max(1, Math.floor(num(plan.inc)));
+    const near = Math.max(inc, Math.round(t.markup / ((num(plan.min) + num(plan.max)) / 2) / inc) * inc);
+    $('spotOptions').innerHTML = `<p class="warn">No spot count in steps of ${inc} gives ${money(num(plan.min))}–${money(num(plan.max))} a spot for ${money(t.markup)}. Closest: ${near} spots at ${money(t.markup / near)} each. Add or remove an item, or try a suggestion above.</p>`;
+  } else {
+    $('spotOptions').innerHTML = `<div class="scroll"><table>
+      <thead><tr><th>Spots</th><th>Per spot</th><th>Collected</th><th>Rounding</th><th>Remaining</th></tr></thead>
+      <tbody>${opts.map(o => `<tr class="${o === best ? 'best' : ''}">
+        <td>${o.spots}${o === best ? ' ★' : ''}</td><td>${money(o.price)}</td><td>${money(o.collected)}</td>
+        <td>${money(o.extra)}</td><td class="${t.rem + o.extra < 0 ? 'neg' : 'pos'}">${money(t.rem + o.extra)}</td></tr>`).join('')}
+      </tbody></table></div><p class="hint">★ least rounding. Any row works.</p>`;
+  }
+  $('breakPreview').textContent = sel.length ? breakText(sel, t, best) : 'Select items to build the break text.';
+}
+
+/* ---------- render ---------- */
+function render() {
+  const list = $('list');
+  list.innerHTML = !items.length ? '<div class="empty">No items yet. Add one above or import from text.</div>'
+    : items.map((it, i) => {
+      const { qty, cost, remaining } = calc(it);
+      const cls = remaining < 0 ? 'neg' : remaining > 0 ? 'pos' : '';
+      const mk = it.mode === 'each' ? `${money(num(it.market))} each` : `${money(num(it.market))} total`;
+      return `<div class="item${it.id === editingId ? ' editing' : ''}">
+        <div class="body">
+          <div class="title">${esc(it.name)} <span class="meta">× ${qty}</span>${it.person ? ` <span class="who">· ${esc(it.person)}</span>` : ''}</div>
+          <div class="meta">Market ${mk} (${money(cost)}) · Markup ${money(num(it.markup))} · Ship ${money(num(it.shipping))}</div>
+          ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ''}
+        </div>
+        <div class="rem ${cls}">${money(remaining)}</div>
+        <div class="acts">
+          <button class="btn sm" data-a="up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+          <button class="btn sm" data-a="down" data-id="${it.id}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+          <button class="btn sm" data-a="copy" data-id="${it.id}">Copy</button>
+          <button class="btn sm" data-a="edit" data-id="${it.id}">Edit</button>
+          <button class="btn sm danger" data-a="del" data-id="${it.id}">Delete</button>
+        </div>
+      </div>`;
+    }).join('');
+
+  const t = sumSel(items);
+  $('totals').innerHTML = items.length
+    ? `<span>Items <b>${items.length}</b></span><span>Markup <b>${money(t.markup)}</b></span>
+       <span>Market cost <b>${money(t.cost)}</b></span><span>Shipping <b>${money(t.ship)}</b></span>
+       <span>Remaining <b class="${t.rem < 0 ? 'neg' : 'pos'}">${money(t.rem)}</b></span>` : '';
+
+  const people = {};
+  items.forEach(it => { const p = (it.person || '').trim() || 'No person'; people[p] = (people[p] || 0) + calc(it).remaining; });
+  const names = Object.keys(people);
+  $('byPerson').innerHTML = names.length > 1 || (names.length === 1 && names[0] !== 'No person')
+    ? '<span>Remaining by person:</span>' + names.map(p => `<span>${esc(p)} <b class="${people[p] < 0 ? 'neg' : 'pos'}">${money(people[p])}</b></span>`).join('')
+    : '';
+  $('people').innerHTML = [...new Set(items.map(x => (x.person || '').trim()).filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('');
+
+  $('preview').textContent = items.length ? allText() : 'Your items will appear here.';
+  plan.excluded = plan.excluded.filter(id => items.some(x => x.id === id));
+  renderPlanner();
+}
+
 async function copy(text, msg) {
   try { await navigator.clipboard.writeText(text); }
   catch {
     const ta = document.createElement('textarea');
     ta.value = text; document.body.appendChild(ta); ta.select();
-    document.execCommand('copy'); ta.remove();
+    try { document.execCommand('copy'); } catch {}
+    ta.remove();
   }
   toast(msg);
 }
 let tt;
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1400);
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove('show'), 1600);
 }
 
-const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-
-function render() {
-  const list = $('list');
-  if (!items.length) {
-    list.innerHTML = '<div class="empty">No items yet. Add one above.</div>';
-  } else {
-    list.innerHTML = items.map((it, i) => {
-      const { qty, cost, remaining } = calc(it);
-      const cls = remaining < 0 ? 'neg' : remaining > 0 ? 'pos' : '';
-      const mk = it.mode === 'each' ? `${money(num(it.market))} each` : `${money(num(it.market))} total`;
-      return `<div class="item${it.id === editingId ? ' editing' : ''}">
-        <div class="body">
-          <div class="title">${esc(it.name)} <span class="meta">× ${qty}</span></div>
-          <div class="meta">Market ${mk} (${money(cost)}) · Markup ${money(num(it.markup))} · Ship ${money(num(it.shipping))}</div>
-          ${it.note ? `<div class="meta">${esc(it.note)}</div>` : ''}
-        </div>
-        <div class="rem ${cls}">${money(remaining)}</div>
-        <div class="acts">
-            <button class="btn sm" data-a="up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-            <button class="btn sm" data-a="down" data-id="${it.id}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
-            <button class="btn sm" data-a="copy" data-id="${it.id}">Copy</button>
-            <button class="btn sm" data-a="edit" data-id="${it.id}">Edit</button>
-            <button class="btn sm danger" data-a="del" data-id="${it.id}">Delete</button>
-        </div>
-      </div>`;
-    }).join('');
-  }
-  const t = items.reduce((a, it) => {
-    const c = calc(it);
-    a.markup += num(it.markup); a.cost += c.cost; a.ship += num(it.shipping); a.rem += c.remaining;
-    return a;
-  }, { markup: 0, cost: 0, ship: 0, rem: 0 });
-  $('totals').innerHTML = items.length
-    ? `<span>Items <b>${items.length}</b></span><span>Markup <b>${money(t.markup)}</b></span>
-       <span>Market cost <b>${money(t.cost)}</b></span><span>Shipping <b>${money(t.ship)}</b></span>
-       <span>Remaining <b class="${t.rem < 0 ? 'neg' : 'pos'}">${money(t.rem)}</b></span>`
-    : '';
-  $('preview').textContent = items.length ? allText() : 'Your items will appear here.';
-}
-
+/* ---------- events ---------- */
 $('list').addEventListener('click', e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const id = b.dataset.id;
@@ -341,13 +563,43 @@ $('list').addEventListener('click', e => {
      copy: () => copy(itemText(items.find(x => x.id === id)), 'Item copied') })[b.dataset.a]();
 });
 document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
-['name','qty','market','markup','shipping','note'].forEach(id => {
+['name', 'person', 'qty', 'market', 'markup', 'shipping', 'note'].forEach(id => {
   $(id).addEventListener('input', updateLive);
   $(id).addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
 });
 $('saveBtn').addEventListener('click', submit);
 $('cancelBtn').addEventListener('click', () => { resetForm(); render(); });
+
+$('importBtn').addEventListener('click', () => {
+  const { out, warnings } = parseText($('importText').value);
+  if (!out.length) { $('importMsg').innerHTML = '<span class="warn">No items found. Check the format.</span>'; return; }
+  items.push(...out); save(); render();
+  $('importText').value = '';
+  $('importMsg').innerHTML = `Added ${out.length} item${out.length > 1 ? 's' : ''}.` +
+    (warnings.length ? '<br><span class="warn">Check these: ' + warnings.map(esc).join('<br>') + '</span>' : '');
+});
+
+['minP', 'maxP', 'inc'].forEach(id => $(id).addEventListener('input', () => {
+  plan.min = $('minP').value; plan.max = $('maxP').value; plan.inc = $('inc').value;
+  savePlan();
+  const ae = document.activeElement?.id;
+  renderPlanner();
+  if (ae) $(ae).focus();
+}));
+$('picks').addEventListener('change', e => {
+  const id = e.target.dataset.pick; if (!id) return;
+  const s = new Set(plan.excluded);
+  e.target.checked ? s.delete(id) : s.add(id);
+  plan.excluded = [...s]; savePlan(); renderPlanner();
+});
+$('selAll').addEventListener('click', () => { plan.excluded = []; savePlan(); renderPlanner(); });
+$('selNone').addEventListener('click', () => { plan.excluded = items.map(x => x.id); savePlan(); renderPlanner(); });
+$('copyBreak').addEventListener('click', () => {
+  const txt = $('breakPreview').textContent;
+  items.some(x => !plan.excluded.includes(x.id)) ? copy(txt, 'Break copied') : toast('Nothing selected');
+});
 $('copyAll').addEventListener('click', () => items.length ? copy(allText(), 'All items copied') : toast('Nothing to copy'));
+
 let clearArmed = null;
 $('clearAll').addEventListener('click', () => {
   const b = $('clearAll');
@@ -358,11 +610,12 @@ $('clearAll').addEventListener('click', () => {
     return;
   }
   clearTimeout(clearArmed); clearArmed = null; b.textContent = 'Clear all';
-  items = []; resetForm(); save(); render(); toast('All items deleted');
+  items = []; plan.excluded = []; savePlan(); resetForm(); save(); render(); toast('All items deleted');
 });
 
 updateLive();
 render();
+}
 </script>
 </body>
 </html>
