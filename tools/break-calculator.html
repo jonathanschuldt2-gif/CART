@@ -126,8 +126,16 @@
     <h2>Pricing</h2>
     <div class="grid3">
       <div><label for="mkPct">Markup % over market</label><input type="number" id="mkPct" step="0.5" inputmode="decimal"></div>
-      <div><label for="mkRound">Round markup to nearest $</label><input type="number" id="mkRound" min="0" step="1" inputmode="numeric"></div>
+      <div><label for="mkRound">Round markup to $</label><input type="number" id="mkRound" min="0" step="1" inputmode="numeric"></div>
       <div><label for="defShip">Estimated shipping</label><input type="number" id="defShip" step="0.01" inputmode="decimal"></div>
+    </div>
+    <div style="margin-top:10px">
+      <label>Rounding direction</label>
+      <div class="seg" id="mkDir">
+        <button type="button" data-dir="down">Down</button>
+        <button type="button" data-dir="nearest">Nearest</button>
+        <button type="button" data-dir="up">Up</button>
+      </div>
     </div>
     <p class="hint" id="pricingHint"></p>
   </div>
@@ -251,7 +259,7 @@ const store = {
 };
 let items = store.get(KEY, []);
 let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, excluded: [],
-  mkPct: 15, mkRound: 5, defShip: 10 }, store.get(PKEY, {}));
+  mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10 }, store.get(PKEY, {}));
 // One-time switch: markups typed in before the formula existed now follow the formula.
 if (!plan.autoMarkup) { items.forEach(it => { it.markup = ''; }); plan.autoMarkup = true; store.set(KEY, items); store.set(PKEY, plan); }
 let mode = 'total';
@@ -268,10 +276,13 @@ const money = v => {
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-// Markup = market value + mkPct%, rounded to the nearest mkRound dollars (0 = cents).
+// Markup = market value + mkPct%, rounded down / to nearest / up to mkRound dollars (0 = cents).
 function autoMarkup(cost) {
   const raw = cost * (1 + num(plan.mkPct) / 100), r = num(plan.mkRound);
-  return r > 0 ? Math.round(raw / r + 1e-9) * r : Math.round(raw * 100) / 100;
+  if (!(r > 0)) return Math.round(raw * 100) / 100;
+  const f = plan.mkDir === 'up' ? Math.ceil : plan.mkDir === 'down' ? Math.floor : Math.round;
+  const eps = plan.mkDir === 'up' ? -1e-9 : 1e-9; // keep exact multiples (e.g. $135.00) where they are
+  return f(raw / r + eps) * r;
 }
 const isManual = it => String(it.markup ?? '').trim() !== '';
 function calc(it) {
@@ -535,9 +546,10 @@ let lastPlan = { games: [], leftover: [] };
 function renderPricing() {
   [['mkPct', 'mkPct'], ['mkRound', 'mkRound'], ['defShip', 'defShip']].forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = plan[k]; });
   $('pctLbl').textContent = num(plan.mkPct);
+  document.querySelectorAll('#mkDir button').forEach(b => b.classList.toggle('on', b.dataset.dir === (plan.mkDir || 'nearest')));
   const ex = 117;
   $('pricingHint').textContent = `Example: $${ex} market → ${money(ex * (1 + num(plan.mkPct) / 100))} → markup ${money(autoMarkup(ex))}` +
-    `${num(plan.mkRound) > 0 ? ` (nearest $${num(plan.mkRound)})` : ''} → remaining ${money(autoMarkup(ex) - num(plan.defShip) - ex)} after ${money(num(plan.defShip))} shipping. Type a markup on an item to override it.`;
+    `${num(plan.mkRound) > 0 ? ` (${{ up: 'up', down: 'down' }[plan.mkDir] || 'nearest'} to $${num(plan.mkRound)})` : ''} → remaining ${money(autoMarkup(ex) - num(plan.defShip) - ex)} after ${money(num(plan.defShip))} shipping. Type a markup on an item to override it.`;
 }
 function renderPlanner() {
   const keyOf = { minP: 'min', maxP: 'max', inc: 'inc', premAt: 'premAt', premMax: 'premMax', gameMax: 'gameMax' };
@@ -669,6 +681,9 @@ document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click
   $(id).addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
 });
 $('saveBtn').addEventListener('click', submit);
+document.querySelectorAll('#mkDir button').forEach(b => b.addEventListener('click', () => {
+  plan.mkDir = b.dataset.dir; savePlan(); updateLive(); render();
+}));
 [['mkPct', 'mkPct'], ['mkRound', 'mkRound'], ['defShip', 'defShip']].forEach(([id, k]) =>
   $(id).addEventListener('input', () => {
     const prevShip = String(plan.defShip);
