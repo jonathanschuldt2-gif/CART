@@ -40,6 +40,8 @@
   @media (max-width: 560px) { .grid, .grid3 { grid-template-columns: 1fr 1fr; } }
   .prem { font-size: .7rem; padding: 1px 7px; border-radius: 9px; background: var(--warn); color: var(--card); font-weight: 600; vertical-align: 2px; white-space: nowrap; }
   .game ul { margin: 6px 0 0; padding-left: 18px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .opts .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .game li { margin: 2px 0; overflow-wrap: anywhere; }
   label { display: block; font-size: .78rem; color: var(--muted); margin-bottom: 3px; }
   input[type=text], input[type=number], textarea {
@@ -639,7 +641,8 @@ function planGames(sel) {
       .sort((a, b) => b.uv - a.uv || a.i - b.i);
     const mk = chunks.reduce((a, x) => a + x.r.markup, 0), mv = chunks.reduce((a, x) => a + x.r.cost, 0), rm = chunks.reduce((a, x) => a + x.r.remaining, 0);
     const all = spotOptions(mk);
-    games.push({ items: chunks.map(x => x.c), prizes: chunks.reduce((a, x) => a + x.r.qty, 0), mk, mv, rm, all, best: all.length ? bestOption(all) : null });
+    games.push({ items: chunks.map(x => x.c), prizes: chunks.reduce((a, x) => a + x.r.qty, 0), mk, mv, rm, all, least: all.length ? bestOption(all) : null,
+      sig: chunks.map(x => x.c.id + ':' + x.r.qty).sort().join('|') });
   }
   games.sort((a, b) => b.mv - a.mv);
   return (planCache = { key, res: { games, leftover } }).res;
@@ -777,6 +780,9 @@ function renderPlanner() {
 
   const sel = items.filter(x => !excl.has(x.id));
   lastPlan = sel.length ? planGames(sel) : { games: [], leftover: [] };
+  // Spot count picked by hand for a game (remembered by the game's exact prizes), else least rounding.
+  plan.spotPick = plan.spotPick || {};
+  lastPlan.games.forEach(g => { g.best = g.all.find(o => o.spots === plan.spotPick[g.sig]) || g.least; });
   const { games, leftover } = lastPlan;
   const gMax = num(plan.gameMax);
 
@@ -792,7 +798,7 @@ function renderPlanner() {
     : !games.length ? '<p class="warn">No game can be made from these items under the current rules.</p>'
     : games.map((g, k) => {
       const o = g.best, prem = g.items.filter(isPremium);
-      const others = g.all.filter(x => x !== o), ex = o ? o.extra : 0;
+      const ex = o ? o.extra : 0;
       return `<div class="sugg game">
         <div class="head">
           <span class="big">Game ${k + 1}: ${o ? `${o.spots} spots @ ${money(o.price)}` : 'no spot count fits'}</span>
@@ -801,7 +807,9 @@ function renderPlanner() {
         ${o ? '' : `<p class="warn" style="margin:4px 0">Markup ${money(g.mk)} doesn’t land on ${money(num(plan.min))}–${money(num(plan.max))} a spot in steps of ${Math.max(1, Math.floor(num(plan.inc)))}. Add or remove a prize, or change the rules.</p>`}
         <div class="meta">Market value ${money(g.mv)}${gMax > 0 ? ` of ${money(gMax)}` : ''} · Markup ${money(g.mk)} · ${prem.length ? `Premium: ${esc(prem.map(x => x.name).join(', '))}` : 'No premium item'}</div>
         <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</li>`).join('')}</ul>
-        ${others.length ? `<div class="hint">Also works: ${others.map(x => `${x.spots} @ ${money(x.price)}`).join(', ')}</div>` : ''}
+        ${g.all.length > 1 ? `<div class="hint" style="margin-top:6px">Spot count:</div>
+        <div class="opts">${g.all.map(x => `<button type="button" class="btn sm${x === o ? ' on' : ''}" data-pickspots="${k}:${x.spots}" aria-pressed="${x === o}">${x.spots} @ ${money(x.price)}${x === g.least ? ' ★' : ''}</button>`).join('')}</div>
+        <div class="hint">★ least rounding</div>` : ''}
         <div class="btns" style="margin-top:6px"><button class="btn sm" data-game="${k}">Copy game ${k + 1}</button> <button class="btn sm" data-wugo="${k}">Write-up</button></div>
       </div>`;
     }).join('');
@@ -935,6 +943,12 @@ $('picks').addEventListener('change', e => {
 $('selAll').addEventListener('click', () => { plan.excluded = []; savePlan(); renderPlanner(); });
 $('selNone').addEventListener('click', () => { plan.excluded = items.map(x => x.id); savePlan(); renderPlanner(); });
 $('games').addEventListener('click', e => {
+  const ps = e.target.closest('[data-pickspots]');
+  if (ps) {
+    const [k, n] = ps.dataset.pickspots.split(':').map(Number), g = lastPlan.games[k];
+    if (g.least && n === g.least.spots) delete plan.spotPick[g.sig]; else plan.spotPick[g.sig] = n;
+    savePlan(); render(); toast(`Game ${k + 1}: ${n} spots`); return;
+  }
   const w = e.target.closest('[data-wugo]');
   if (w) { wuGame = +w.dataset.wugo; renderWriteup(true); $('wuText').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
   const b = e.target.closest('[data-game]'); if (!b) return;
