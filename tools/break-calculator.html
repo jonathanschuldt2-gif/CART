@@ -81,6 +81,9 @@
   .who { color: var(--accent); font-weight: 600; }
   .rem { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .item .acts { flex-basis: 100%; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; margin-top: 4px; }
+  .qtyctl { display: inline-flex; gap: 4px; align-items: center; margin-right: auto; }
+  .qtyctl input { width: 56px; padding: 3px 4px; text-align: center; font-size: 16px; }
+  .qtyctl .btn { min-width: 32px; }
   .empty { color: var(--muted); text-align: center; padding: 14px; }
   .totals { display: flex; gap: 6px 18px; flex-wrap: wrap; font-size: .9rem; color: var(--muted); margin-top: 6px; }
   .totals b { color: var(--text); font-variant-numeric: tabular-nums; }
@@ -381,6 +384,16 @@ function move(id, d) {
   [items[i], items[j]] = [items[j], items[i]];
   save(); render();
 }
+function setQty(id, q) {
+  const it = items.find(x => x.id === id); if (!it) return;
+  const old = Math.floor(num(it.qty)), nq = Math.max(1, Math.floor(num(q)));
+  if (nq === old) { render(); return; }
+  // A total market value keeps the same per-unit price; an "each" price already scales with qty.
+  if (it.mode !== 'each' && old > 0) it.market = Math.round(num(it.market) / old * nq * 100) / 100;
+  it.qty = nq;
+  if (editingId === id) { $('qty').value = nq; $('market').value = it.market; updateLive(); }
+  save(); render();
+}
 function del(id) {
   items = items.filter(x => x.id !== id);
   if (editingId === id) resetForm();
@@ -550,6 +563,11 @@ function render() {
         </div>
         <div class="rem ${cls}">${money(remaining)}</div>
         <div class="acts">
+          <span class="qtyctl">
+            <button class="btn sm" data-a="dec" data-id="${it.id}" aria-label="Decrease quantity" ${qty <= 1 ? 'disabled' : ''}>−</button>
+            <input type="number" min="1" step="1" inputmode="numeric" value="${qty}" data-qty="${it.id}" aria-label="Quantity">
+            <button class="btn sm" data-a="inc" data-id="${it.id}" aria-label="Increase quantity">+</button>
+          </span>
           <button class="btn sm" data-a="up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
           <button class="btn sm" data-a="down" data-id="${it.id}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
           <button class="btn sm" data-a="copy" data-id="${it.id}">Copy</button>
@@ -598,9 +616,13 @@ function toast(msg) {
 $('list').addEventListener('click', e => {
   const b = e.target.closest('button[data-a]'); if (!b) return;
   const id = b.dataset.id;
+  const it = items.find(x => x.id === id);
+  if (b.dataset.a === 'dec' || b.dataset.a === 'inc') return setQty(id, Math.floor(num(it.qty)) + (b.dataset.a === 'inc' ? 1 : -1));
   ({ up: () => move(id, -1), down: () => move(id, 1), edit: () => edit(id), del: () => del(id),
      copy: () => copy(itemText(items.find(x => x.id === id)), 'Item copied') })[b.dataset.a]();
 });
+$('list').addEventListener('change', e => { const id = e.target.dataset.qty; if (id) setQty(id, e.target.value); });
+$('list').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset.qty) e.target.blur(); });
 document.querySelectorAll('#mode button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
 ['name', 'person', 'qty', 'market', 'markup', 'shipping', 'note'].forEach(id => {
   $(id).addEventListener('input', updateLive);
