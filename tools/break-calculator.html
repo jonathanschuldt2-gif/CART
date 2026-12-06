@@ -276,6 +276,14 @@
   </div>
 
   <div class="card">
+    <h2>Played games</h2>
+    <div class="totals" id="histSummary" style="margin:0 0 8px"></div>
+    <div id="history"></div>
+    <div class="btns"><button class="btn danger" id="clearHist" hidden>Clear history</button></div>
+    <p class="hint">Clearing history keeps your items as they are; use Undo on a game to put its items back.</p>
+  </div>
+
+  <div class="card">
     <h2>Copy-paste text (all items)</h2>
     <pre id="preview"></pre>
     <div class="btns">
@@ -288,7 +296,7 @@
 
 <script>
 {
-const KEY = 'breakCalc.items.v1', PKEY = 'breakCalc.plan.v1';
+const KEY = 'breakCalc.items.v1', PKEY = 'breakCalc.plan.v1', HKEY = 'breakCalc.history.v1';
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } },
@@ -810,7 +818,7 @@ function renderPlanner() {
         ${g.all.length > 1 ? `<div class="hint" style="margin-top:6px">Spot count:</div>
         <div class="opts">${g.all.map(x => `<button type="button" class="btn sm${x === o ? ' on' : ''}" data-pickspots="${k}:${x.spots}" aria-pressed="${x === o}">${x.spots} @ ${money(x.price)}${x === g.least ? ' ★' : ''}</button>`).join('')}</div>
         <div class="hint">★ least rounding</div>` : ''}
-        <div class="btns" style="margin-top:6px"><button class="btn sm" data-game="${k}">Copy game ${k + 1}</button> <button class="btn sm" data-wugo="${k}">Write-up</button></div>
+        <div class="btns" style="margin-top:6px"><button class="btn sm" data-game="${k}">Copy game ${k + 1}</button> <button class="btn sm" data-wugo="${k}">Write-up</button> ${o ? `<button class="btn sm primary" data-played="${k}">Mark played</button>` : ''}</div>
       </div>`;
     }).join('');
 
@@ -821,7 +829,85 @@ function renderPlanner() {
   if (wuGame < 0 && lastPlan.games.length) wuGame = 0;
   $('wuEmpty').hidden = !!lastPlan.games.length;
   renderWriteup(false);
+  renderHistory();
 }
+/* ---------- played games ---------- */
+let history = store.get(HKEY, []);
+const saveHistory = () => store.set(HKEY, history);
+let armed = { key: '', t: null };
+// Two taps to confirm (the artifact viewer blocks confirm()).
+function armOrRun(key, btn, label, run) {
+  if (armed.key === key) { clearTimeout(armed.t); armed = { key: '', t: null }; run(); return; }
+  clearTimeout(armed.t);
+  document.querySelectorAll('[data-armed]').forEach(b => { b.textContent = b.dataset.armed; b.removeAttribute('data-armed'); });
+  btn.dataset.armed = btn.textContent; btn.textContent = label;
+  armed = { key, t: setTimeout(() => { armed = { key: '', t: null }; if (btn.dataset.armed) { btn.textContent = btn.dataset.armed; btn.removeAttribute('data-armed'); } }, 3000) };
+}
+
+// Resize an item to newQty units, keeping its per-unit price (and per-unit manual markup).
+function resized(it, newQty) {
+  const q = Math.max(1, Math.floor(num(it.qty)));
+  const out = { ...it, qty: newQty };
+  if (it.mode !== 'each') out.market = Math.round(unitValue(it) * newQty * 100) / 100;
+  if (isManual(it)) out.markup = Math.round(num(it.markup) / q * newQty * 100) / 100;
+  return out;
+}
+
+function markPlayed(k) {
+  const g = lastPlan.games[k]; if (!g || !g.best) return;
+  const taken = g.items.map(c => ({ id: c.id, qty: calc(c).qty, pos: items.findIndex(x => x.id === c.id), item: { ...items.find(x => x.id === c.id) } }));
+  for (const t of taken) {
+    const i = items.findIndex(x => x.id === t.id); if (i < 0) continue;
+    const left = Math.floor(num(items[i].qty)) - t.qty;
+    if (left <= 0) items.splice(i, 1); else items[i] = resized(items[i], left);
+  }
+  const o = g.best;
+  history.unshift({
+    id: newId(), at: Date.now(), spots: o.spots, price: o.price, collected: o.collected,
+    remaining: g.rm + o.extra, market: g.mv, prizes: g.prizes,
+    names: g.items.map(c => headerLine(c)), text: gameText(g, history.length + 1), taken,
+  });
+  plan.excluded = plan.excluded.filter(id => items.some(x => x.id === id));
+  if (editingId && !items.some(x => x.id === editingId)) resetForm();
+  wuDirty = false;
+  save(); savePlan(); saveHistory(); render();
+  toast(`Game marked played: ${g.prizes} prize${g.prizes > 1 ? 's' : ''} taken out of your items`);
+}
+
+function undoPlayed(id) {
+  const h = history.find(x => x.id === id); if (!h) return;
+  const gone = [];
+  for (const t of h.taken) {
+    const i = items.findIndex(x => x.id === t.id);
+    if (i >= 0) items[i] = resized(items[i], Math.floor(num(items[i].qty)) + t.qty);
+    else gone.push(t);
+  }
+  // Items that were used up go back where they were in the list
+  gone.sort((a, b) => (a.pos ?? 1e9) - (b.pos ?? 1e9)).forEach(t => items.splice(Math.min(t.pos ?? items.length, items.length), 0, resized(t.item, t.qty)));
+  history = history.filter(x => x.id !== id);
+  save(); saveHistory(); render();
+  toast('Game undone: items put back');
+}
+
+function renderHistory() {
+  const fmtDate = ts => new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  $('histSummary').innerHTML = history.length
+    ? `<span>Played <b>${history.length}</b></span><span>Spots sold <b>${history.reduce((a, h) => a + h.spots, 0)}</b></span>
+       <span>Collected <b>${money(history.reduce((a, h) => a + h.collected, 0))}</b></span>
+       <span>Remaining <b class="${history.reduce((a, h) => a + h.remaining, 0) < 0 ? 'neg' : 'pos'}">${money(history.reduce((a, h) => a + h.remaining, 0))}</b></span>` : '';
+  $('history').innerHTML = !history.length ? '<div class="empty">No games played yet. Use “Mark played” on a game above.</div>'
+    : history.map(h => `<div class="sugg">
+        <div class="head"><span class="big">${h.spots} spots @ ${money(h.price)}</span>
+          <span class="meta">${esc(fmtDate(h.at))} · ${h.prizes} prizes · Collected ${money(h.collected)} · Remaining <b class="${h.remaining < 0 ? 'neg' : 'pos'}">${money(h.remaining)}</b></span></div>
+        <div class="meta">${h.names.map(esc).join(' · ')}</div>
+        <div class="btns" style="margin-top:6px">
+          <button class="btn sm" data-hcopy="${h.id}">Copy</button>
+          <button class="btn sm danger" data-hundo="${h.id}">Undo (put items back)</button>
+        </div>
+      </div>`).join('');
+  $('clearHist').hidden = !history.length;
+}
+
 const allGamesText = () => lastPlan.games.map((g, k) => gameText(g, k + 1)).join('\n\n----------\n\n');
 
 /* ---------- render ---------- */
@@ -943,6 +1029,8 @@ $('picks').addEventListener('change', e => {
 $('selAll').addEventListener('click', () => { plan.excluded = []; savePlan(); renderPlanner(); });
 $('selNone').addEventListener('click', () => { plan.excluded = items.map(x => x.id); savePlan(); renderPlanner(); });
 $('games').addEventListener('click', e => {
+  const pl = e.target.closest('[data-played]');
+  if (pl) { const k = +pl.dataset.played; armOrRun('play' + k, pl, 'Tap again: remove these items', () => markPlayed(k)); return; }
   const ps = e.target.closest('[data-pickspots]');
   if (ps) {
     const [k, n] = ps.dataset.pickspots.split(':').map(Number), g = lastPlan.games[k];
@@ -963,6 +1051,15 @@ $('wuCopy').addEventListener('click', () => wuGame >= 0 ? copy($('wuText').value
 ['priority', 'shipIncl'].forEach(k =>
   $('wu_' + k).addEventListener('change', () => { plan.wu[k] = $('wu_' + k).checked; savePlan(); renderWriteup(false); }));
 $('copyGames').addEventListener('click', () => lastPlan.games.length ? copy(allGamesText(), 'All games copied') : toast('No games to copy'));
+$('history').addEventListener('click', e => {
+  const c = e.target.closest('[data-hcopy]');
+  if (c) { const h = history.find(x => x.id === c.dataset.hcopy); if (h) copy(h.text, 'Game copied'); return; }
+  const u = e.target.closest('[data-hundo]');
+  if (u) armOrRun('undo' + u.dataset.hundo, u, 'Tap again to put items back', () => undoPlayed(u.dataset.hundo));
+});
+$('clearHist').addEventListener('click', e => armOrRun('clearHist', e.currentTarget, 'Tap again to clear history', () => {
+  history = []; saveHistory(); render(); toast('History cleared');
+}));
 $('copyAll').addEventListener('click', () => items.length ? copy(allText(), 'All items copied') : toast('Nothing to copy'));
 
 let clearArmed = null;
