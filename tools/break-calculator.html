@@ -228,6 +228,7 @@
       <div><label for="premAt">Premium at per-unit value of</label><input type="number" id="premAt" step="1" inputmode="decimal"></div>
       <div><label for="premMax">Premium items per game</label><input type="number" id="premMax" min="0" step="1" inputmode="numeric"></div>
       <div><label for="gameMax">Max market value per game</label><input type="number" id="gameMax" step="1" inputmode="decimal"></div>
+      <div><label for="minWin">Min winners per game</label><input type="number" id="minWin" min="1" step="1" inputmode="numeric"></div>
     </div>
     <p class="hint">Premium uses the market value of one unit (qty doesn’t make an item premium). The per-game limit uses the total market value of everything in the game. Spot price is the game's markup ÷ spots, rounded up to the next whole dollar; any rounding is extra on top of Remaining.</p>
 
@@ -303,7 +304,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 let items = store.get(KEY, []);
-let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, excluded: [],
+let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, minWin: 3, excluded: [],
   mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10, shipPer: 'unit' }, store.get(PKEY, {}));
 // One-time switch: markups typed in before the formula existed now follow the formula.
 if (!plan.autoMarkup) { items.forEach(it => { it.markup = ''; }); plan.autoMarkup = true; store.set(KEY, items); store.set(PKEY, plan); }
@@ -546,7 +547,7 @@ function rng(seed) {
 // (fewest repeats of one product in a game), and keeps games a similar size.
 let planCache = { key: '', res: null };
 function planGames(sel) {
-  const key = JSON.stringify([sel, plan.min, plan.max, plan.inc, plan.premAt, plan.premMax, plan.gameMax, plan.mkPct, plan.mkRound, plan.mkDir, plan.shipPer]);
+  const key = JSON.stringify([sel, plan.min, plan.max, plan.inc, plan.premAt, plan.premMax, plan.gameMax, plan.minWin, plan.mkPct, plan.mkRound, plan.mkDir, plan.shipPer]);
   if (planCache.key === key) return planCache.res;
   const gameMax = num(plan.gameMax) > 0 ? num(plan.gameMax) : Infinity;
   const premMax = String(plan.premMax).trim() === '' ? Infinity : Math.max(0, Math.floor(num(plan.premMax)));
@@ -565,25 +566,27 @@ function planGames(sel) {
   const ids = [...new Set(units.map(u => u.it.id))];
   const uIdx = units.map(u => ids.indexOf(u.it.id));
   const byId = Object.fromEntries(sel.map(it => [it.id, it]));
+  const minW = Math.max(1, Math.floor(num(plan.minWin)) || 1);
   const memo = new Map();
   const chunkCalc = (i, k) => { const key2 = i + ':' + k; if (!memo.has(key2)) memo.set(key2, calc(chunkOf(byId[ids[i]], k))); return memo.get(key2); };
 
   function evaluate(assign, G) {
     const counts = Array.from({ length: G }, () => new Map());
     for (let u = 0; u < n; u++) { const m = counts[assign[u]]; m.set(uIdx[u], (m.get(uIdx[u]) || 0) + 1); }
-    let invalid = 0, dup = 0, extra = 0, used = 0, sum = 0, sq = 0, mixBonus = 0;
+    let invalid = 0, short = 0, dup = 0, extra = 0, used = 0, sum = 0, sq = 0, mixBonus = 0;
     const games = counts.map(m => {
-      let mk = 0;
-      for (const [i, k] of m) { mk += chunkCalc(i, k).markup; dup += k * k; }
+      let mk = 0, units = 0;
+      for (const [i, k] of m) { mk += chunkCalc(i, k).markup; dup += k * k; units += k; }
       mixBonus += m.size;
       if (!m.size) return null;
       used++; sum += mk; sq += mk * mk;
       const opts = spotOptions(mk);
-      if (!opts.length) invalid++; else extra += bestOption(opts).extra;
+      if (units < minW) { invalid++; short += minW - units; }
+      else if (!opts.length) invalid++; else extra += bestOption(opts).extra;
       return mk;
     });
     const mean = used ? sum / used : 0, varc = used ? sq / used - mean * mean : 0;
-    const obj = invalid * 1e7 + dup * 50 - mixBonus * 40 + Math.sqrt(Math.max(0, varc)) * 2 + extra;
+    const obj = invalid * 1e7 + short * 1e6 + dup * 50 - mixBonus * 40 + Math.sqrt(Math.max(0, varc)) * 2 + extra;
     return { obj, invalid, games };
   }
 
@@ -628,9 +631,14 @@ function planGames(sel) {
 
   const totalMv = units.reduce((a, u) => a + u.uv, 0), premCount = units.reduce((a, u) => a + u.pr, 0);
   const gMin = Math.max(1, Math.ceil(totalMv / gameMax - 1e-9), premMax > 0 && premMax !== Infinity ? Math.ceil(premCount / premMax) : 1);
+  if (n < minW) {
+    sel.forEach(it => { if (!leftover.some(l => l.it.id === it.id)) leftover.push({ it, why: `only ${n} prize${n === 1 ? '' : 's'} selected; each game needs at least ${minW} winners` }); });
+    return (planCache = { key, res: { games: [], leftover } }).res;
+  }
+  const gMax = Math.max(gMin, Math.floor(n / minW)); // every game needs minW prizes
   const rand = rng(1234567);
   let best = null;
-  for (let G = gMin; G <= Math.min(n, gMin + 8); G++) {
+  for (let G = gMin; G <= Math.min(gMax, gMin + 8); G++) {
     const r = tryG(G, rand);
     if (r && (!best || r.invalid < best.invalid)) best = r;
     if (best && best.invalid === 0) break;
@@ -648,8 +656,9 @@ function planGames(sel) {
     const chunks = [...m].map(([i, k]) => ({ c: chunkOf(byId[ids[i]], k), r: chunkCalc(i, k), uv: unitValue(byId[ids[i]]), i }))
       .sort((a, b) => b.uv - a.uv || a.i - b.i);
     const mk = chunks.reduce((a, x) => a + x.r.markup, 0), mv = chunks.reduce((a, x) => a + x.r.cost, 0), rm = chunks.reduce((a, x) => a + x.r.remaining, 0);
-    const all = spotOptions(mk);
-    games.push({ items: chunks.map(x => x.c), prizes: chunks.reduce((a, x) => a + x.r.qty, 0), mk, mv, rm, all, least: all.length ? bestOption(all) : null,
+    const prizes = chunks.reduce((a, x) => a + x.r.qty, 0), short = prizes < minW;
+    const all = short ? [] : spotOptions(mk);
+    games.push({ items: chunks.map(x => x.c), prizes, short, mk, mv, rm, all, least: all.length ? bestOption(all) : null,
       sig: chunks.map(x => x.c.id + ':' + x.r.qty).sort().join('|') });
   }
   games.sort((a, b) => b.mv - a.mv);
@@ -661,6 +670,7 @@ function gameText(g, k) {
   const prem = g.items.filter(isPremium);
   return [
     o ? `GAME ${k} - ${o.spots} spots @ ${money(o.price)} each = ${money(o.collected)} - ${g.prizes} prizes`
+      : g.short ? `GAME ${k} - needs more winners (${g.prizes} of ${Math.max(1, Math.floor(num(plan.minWin)) || 1)} minimum)`
       : `GAME ${k} - markup ${money(g.mk)} (no spot count fits ${money(num(plan.min))}-${money(num(plan.max))}) - ${g.prizes} prizes`,
     ...(prem.length ? [`Premium - ${prem.map(x => x.name.trim()).join(', ')}`] : []),
     '',
@@ -776,7 +786,7 @@ function renderPricing() {
     `${num(plan.mkRound) > 0 ? ` (${{ up: 'up', down: 'down' }[plan.mkDir] || 'nearest'} to $${num(plan.mkRound)})` : ''} → remaining ${money(autoMarkup(ex) - num(plan.defShip) - ex)} after ${money(num(plan.defShip))} shipping (1 unit). Type a markup on an item to override it.`;
 }
 function renderPlanner() {
-  const keyOf = { minP: 'min', maxP: 'max', inc: 'inc', premAt: 'premAt', premMax: 'premMax', gameMax: 'gameMax' };
+  const keyOf = { minP: 'min', maxP: 'max', inc: 'inc', premAt: 'premAt', premMax: 'premMax', gameMax: 'gameMax', minWin: 'minWin' };
   Object.entries(keyOf).forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = plan[k]; });
 
   const excl = new Set(plan.excluded);
@@ -809,10 +819,10 @@ function renderPlanner() {
       const ex = o ? o.extra : 0;
       return `<div class="sugg game">
         <div class="head">
-          <span class="big">Game ${k + 1}: ${o ? `${o.spots} spots @ ${money(o.price)}` : 'no spot count fits'}</span>
-          <span class="meta">${g.prizes} prizes · ${g.items.length} different${o ? ` · Collects ${money(o.collected)}` : ''} · Remaining <b class="${g.rm + ex < 0 ? 'neg' : 'pos'}">${money(g.rm + ex)}</b>${ex ? ` (incl. ${money(ex)} rounding)` : ''}</span>
+          <span class="big">Game ${k + 1}: ${o ? `${o.spots} spots @ ${money(o.price)}` : g.short ? 'needs more winners' : 'no spot count fits'}</span>
+          <span class="meta">${g.prizes} prize${g.prizes === 1 ? '' : 's'} · ${g.items.length} different${o ? ` · Collects ${money(o.collected)}` : ''} · Remaining <b class="${g.rm + ex < 0 ? 'neg' : 'pos'}">${money(g.rm + ex)}</b>${ex ? ` (incl. ${money(ex)} rounding)` : ''}</span>
         </div>
-        ${o ? '' : `<p class="warn" style="margin:4px 0">Markup ${money(g.mk)} doesn’t land on ${money(num(plan.min))}–${money(num(plan.max))} a spot in steps of ${Math.max(1, Math.floor(num(plan.inc)))}. Add or remove a prize, or change the rules.</p>`}
+        ${o ? '' : g.short ? `<p class="warn" style="margin:4px 0">Only ${g.prizes} prize${g.prizes === 1 ? '' : 's'}; each game needs at least ${Math.max(1, Math.floor(num(plan.minWin)) || 1)} winners. Add prizes, or lower the minimum.</p>` : `<p class="warn" style="margin:4px 0">Markup ${money(g.mk)} doesn’t land on ${money(num(plan.min))}–${money(num(plan.max))} a spot in steps of ${Math.max(1, Math.floor(num(plan.inc)))}. Add or remove a prize, or change the rules.</p>`}
         <div class="meta">Market value ${money(g.mv)}${gMax > 0 ? ` of ${money(gMax)}` : ''} · Markup ${money(g.mk)} · ${prem.length ? `Premium: ${esc(prem.map(x => x.name).join(', '))}` : 'No premium item'}</div>
         <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</li>`).join('')}</ul>
         ${g.all.length > 1 ? `<div class="hint" style="margin-top:6px">Spot count:</div>
@@ -1018,7 +1028,7 @@ $('importBtn').addEventListener('click', () => {
     (warnings.length ? '<br><span class="warn">Check these: ' + warnings.map(esc).join('<br>') + '</span>' : '');
 });
 
-[['minP', 'min'], ['maxP', 'max'], ['inc', 'inc'], ['premAt', 'premAt'], ['premMax', 'premMax'], ['gameMax', 'gameMax']].forEach(([id, k]) =>
+[['minP', 'min'], ['maxP', 'max'], ['inc', 'inc'], ['premAt', 'premAt'], ['premMax', 'premMax'], ['gameMax', 'gameMax'], ['minWin', 'minWin']].forEach(([id, k]) =>
   $(id).addEventListener('input', () => { plan[k] = $(id).value; savePlan(); render(); }));
 $('picks').addEventListener('change', e => {
   const id = e.target.dataset.pick; if (!id) return;
