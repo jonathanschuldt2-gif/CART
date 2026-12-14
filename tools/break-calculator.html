@@ -229,6 +229,7 @@
       <div><label for="premMax">Premium items per game</label><input type="number" id="premMax" min="0" step="1" inputmode="numeric"></div>
       <div><label for="gameMax">Max market value per game</label><input type="number" id="gameMax" step="1" inputmode="decimal"></div>
       <div><label for="minWin">Min winners per game</label><input type="number" id="minWin" min="1" step="1" inputmode="numeric"></div>
+      <label class="pick full"><input type="checkbox" id="repeatOk"> <span class="nm">Lower prizes can repeat in a game (e.g. 2nd and 3rd both First Partner Series 2). The top prize stays unique.</span></label>
     </div>
     <p class="hint">Premium uses the market value of one unit (qty doesn’t make an item premium). The per-game limit uses the total market value of everything in the game. Spot price is the game's markup ÷ spots, rounded up to the next whole dollar; any rounding is extra on top of Remaining.</p>
 
@@ -304,7 +305,7 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 let items = store.get(KEY, []);
-let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, minWin: 3, excluded: [],
+let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, minWin: 3, repeatOk: true, excluded: [],
   mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10, shipPer: 'unit' }, store.get(PKEY, {}));
 // One-time switch: markups typed in before the formula existed now follow the formula.
 if (!plan.autoMarkup) { items.forEach(it => { it.markup = ''; }); plan.autoMarkup = true; store.set(KEY, items); store.set(PKEY, plan); }
@@ -547,7 +548,7 @@ function rng(seed) {
 // (fewest repeats of one product in a game), and keeps games a similar size.
 let planCache = { key: '', res: null };
 function planGames(sel) {
-  const key = JSON.stringify([sel, plan.min, plan.max, plan.inc, plan.premAt, plan.premMax, plan.gameMax, plan.minWin, plan.mkPct, plan.mkRound, plan.mkDir, plan.shipPer]);
+  const key = JSON.stringify([sel, plan.min, plan.max, plan.inc, plan.premAt, plan.premMax, plan.gameMax, plan.minWin, plan.repeatOk, plan.mkPct, plan.mkRound, plan.mkDir, plan.shipPer]);
   if (planCache.key === key) return planCache.res;
   const gameMax = num(plan.gameMax) > 0 ? num(plan.gameMax) : Infinity;
   const premMax = String(plan.premMax).trim() === '' ? Infinity : Math.max(0, Math.floor(num(plan.premMax)));
@@ -565,6 +566,8 @@ function planGames(sel) {
 
   const ids = [...new Set(units.map(u => u.it.id))];
   const uIdx = units.map(u => ids.indexOf(u.it.id));
+  const idUv = ids.map(id => unitValue(sel.find(x => x.id === id)));
+  const repeatOk = plan.repeatOk !== false;
   const byId = Object.fromEntries(sel.map(it => [it.id, it]));
   const minW = Math.max(1, Math.floor(num(plan.minWin)) || 1);
   const memo = new Map();
@@ -573,11 +576,19 @@ function planGames(sel) {
   function evaluate(assign, G) {
     const counts = Array.from({ length: G }, () => new Map());
     for (let u = 0; u < n; u++) { const m = counts[assign[u]]; m.set(uIdx[u], (m.get(uIdx[u]) || 0) + 1); }
-    let invalid = 0, short = 0, dup = 0, extra = 0, used = 0, sum = 0, sq = 0, mixBonus = 0;
+    let invalid = 0, short = 0, topDup = 0, dup = 0, extra = 0, used = 0, sum = 0, sq = 0, mixBonus = 0;
     const games = counts.map(m => {
       let mk = 0, units = 0;
-      for (const [i, k] of m) { mk += chunkCalc(i, k).markup; dup += k * k; units += k; }
-      mixBonus += m.size;
+      let top = -1;
+      for (const [i, k] of m) { mk += chunkCalc(i, k).markup; units += k; if (top < 0 || idUv[i] > idUv[top]) top = i; }
+      if (repeatOk) {
+        // The top prize stays unique; lower prizes may repeat (e.g. 2nd and 3rd both First Partner).
+        for (const [i, k] of m) { dup += i === top ? (k - 1) * 400 : k * k * 0.05; if (i === top) topDup += k - 1; }
+        mixBonus += m.size * 0.1;
+      } else {
+        for (const [, k] of m) dup += k * k;
+        mixBonus += m.size;
+      }
       if (!m.size) return null;
       used++; sum += mk; sq += mk * mk;
       const opts = spotOptions(mk);
@@ -587,11 +598,12 @@ function planGames(sel) {
     });
     const mean = used ? sum / used : 0, varc = used ? sq / used - mean * mean : 0;
     const obj = invalid * 1e7 + short * 1e6 + dup * 50 - mixBonus * 40 + Math.sqrt(Math.max(0, varc)) * 2 + extra;
-    return { obj, invalid, games };
+    return { obj, invalid, topDup, games };
   }
 
   function tryG(G, rand) {
-    const order = [...Array(n).keys()].sort((a, b) => units[b].uv - units[a].uv || uIdx[a] - uIdx[b]);
+    const jit = units.map(() => rand() * 0.01);
+    const order = [...Array(n).keys()].sort((a, b) => units[b].uv - units[a].uv || jit[b] - jit[a] || uIdx[a] - uIdx[b]);
     const assign = new Int32Array(n), gMv = new Float64Array(G), gPr = new Int32Array(G);
     const cnt = Array.from({ length: G }, () => new Map());
     for (const u of order) {
@@ -639,9 +651,14 @@ function planGames(sel) {
   const rand = rng(1234567);
   let best = null;
   for (let G = gMin; G <= Math.min(gMax, gMin + 8); G++) {
-    const r = tryG(G, rand);
-    if (r && (!best || r.invalid < best.invalid)) best = r;
-    if (best && best.invalid === 0) break;
+    let r = null;
+    for (let tries = 0; tries < 4; tries++) { // a few restarts; keep the best
+      const t = tryG(G, rand);
+      if (t && (!r || t.obj < r.obj)) r = t;
+    }
+    if (r && (!best || r.invalid < best.invalid || (r.invalid === 0 && best.invalid === 0 && r.topDup < best.topDup))) best = r;
+    // Stop once every game is valid, but try one more game if a top prize had to repeat.
+    if (best && best.invalid === 0 && (!best.topDup || !repeatOk || G > best.G)) break;
   }
   if (!best) {
     sel.forEach(it => leftover.push({ it, why: 'couldn’t be placed under these rules' }));
@@ -786,6 +803,7 @@ function renderPricing() {
     `${num(plan.mkRound) > 0 ? ` (${{ up: 'up', down: 'down' }[plan.mkDir] || 'nearest'} to $${num(plan.mkRound)})` : ''} → remaining ${money(autoMarkup(ex) - num(plan.defShip) - ex)} after ${money(num(plan.defShip))} shipping (1 unit). Type a markup on an item to override it.`;
 }
 function renderPlanner() {
+  $('repeatOk').checked = plan.repeatOk !== false;
   const keyOf = { minP: 'min', maxP: 'max', inc: 'inc', premAt: 'premAt', premMax: 'premMax', gameMax: 'gameMax', minWin: 'minWin' };
   Object.entries(keyOf).forEach(([id, k]) => { if (document.activeElement !== $(id)) $(id).value = plan[k]; });
 
@@ -1030,6 +1048,7 @@ $('importBtn').addEventListener('click', () => {
 
 [['minP', 'min'], ['maxP', 'max'], ['inc', 'inc'], ['premAt', 'premAt'], ['premMax', 'premMax'], ['gameMax', 'gameMax'], ['minWin', 'minWin']].forEach(([id, k]) =>
   $(id).addEventListener('input', () => { plan[k] = $(id).value; savePlan(); render(); }));
+$('repeatOk').addEventListener('change', () => { plan.repeatOk = $('repeatOk').checked; savePlan(); render(); });
 $('picks').addEventListener('change', e => {
   const id = e.target.dataset.pick; if (!id) return;
   const s = new Set(plan.excluded);
