@@ -40,6 +40,7 @@
   @media (max-width: 560px) { .grid, .grid3 { grid-template-columns: 1fr 1fr; } }
   .prem { font-size: .7rem; padding: 1px 7px; border-radius: 9px; background: var(--warn); color: var(--card); font-weight: 600; vertical-align: 2px; white-space: nowrap; }
   .game ul { margin: 6px 0 0; padding-left: 18px; }
+  select.mv { font: inherit; font-size: 16px; padding: 2px 4px; margin-left: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); max-width: 150px; }
   .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .opts .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
   .game li { margin: 2px 0; overflow-wrap: anywhere; }
@@ -241,6 +242,11 @@
     <div id="picks"></div>
 
     <h3>Games</h3>
+    <div class="btns" style="margin:0 0 8px">
+      <button class="btn sm" id="manualOn">Edit games by hand</button>
+      <button class="btn sm danger" id="manualOff" hidden>Back to automatic</button>
+    </div>
+    <p class="hint" id="manualHint" hidden>Editing by hand: use the menus to move prizes one at a time. Games can have any number of prizes, even one. Rule breaks show as warnings and don’t block anything.</p>
     <div class="totals" id="gamesSummary" style="margin:0 0 8px"></div>
     <div id="games"></div>
     <div id="leftover"></div>
@@ -815,7 +821,9 @@ function renderPlanner() {
     </label>`).join('') : '<div class="empty">No items yet.</div>';
 
   const sel = items.filter(x => !excl.has(x.id));
-  lastPlan = sel.length ? planGames(sel) : { games: [], leftover: [] };
+  lastPlan = plan.manual ? buildManual(sel) : sel.length ? planGames(sel) : { games: [], leftover: [] };
+  const manual = !!plan.manual;
+  $('manualOn').hidden = manual || !lastPlan.games.length; $('manualOff').hidden = !manual; $('manualHint').hidden = !manual;
   // Spot count picked by hand for a game (remembered by the game's exact prizes), else least rounding.
   plan.spotPick = plan.spotPick || {};
   lastPlan.games.forEach(g => { g.best = g.all.find(o => o.spots === plan.spotPick[g.sig]) || g.least; });
@@ -831,7 +839,7 @@ function renderPlanner() {
        <span>Remaining <b class="${totRem < 0 ? 'neg' : 'pos'}">${money(totRem)}</b></span>` : '';
 
   $('games').innerHTML = !sel.length ? '<div class="empty">Select items above.</div>'
-    : !games.length ? '<p class="warn">No game can be made from these items under the current rules.</p>'
+    : !games.length ? (manual ? '<div class="empty">No games yet. Use “Add 1 to… New game” on a prize below.</div>' : '<p class="warn">No game can be made from these items under the current rules.</p>')
     : games.map((g, k) => {
       const o = g.best, prem = g.items.filter(isPremium);
       const ex = o ? o.extra : 0;
@@ -841,8 +849,9 @@ function renderPlanner() {
           <span class="meta">${g.prizes} prize${g.prizes === 1 ? '' : 's'} · ${g.items.length} different${o ? ` · Collects ${money(o.collected)}` : ''} · Remaining <b class="${g.rm + ex < 0 ? 'neg' : 'pos'}">${money(g.rm + ex)}</b>${ex ? ` (incl. ${money(ex)} rounding)` : ''}</span>
         </div>
         ${o ? '' : g.short ? `<p class="warn" style="margin:4px 0">Only ${g.prizes} prize${g.prizes === 1 ? '' : 's'}; each game needs at least ${Math.max(1, Math.floor(num(plan.minWin)) || 1)} winners. Add prizes, or lower the minimum.</p>` : `<p class="warn" style="margin:4px 0">Markup ${money(g.mk)} doesn’t land on ${money(num(plan.min))}–${money(num(plan.max))} a spot in steps of ${Math.max(1, Math.floor(num(plan.inc)))}. Add or remove a prize, or change the rules.</p>`}
+        ${g.notes && g.notes.length ? `<p class="warn" style="margin:4px 0">Heads up: ${esc(g.notes.join('; '))}.</p>` : ''}
         <div class="meta">Market value ${money(g.mv)}${gMax > 0 ? ` of ${money(gMax)}` : ''} · Markup ${money(g.mk)} · ${prem.length ? `Premium: ${esc(prem.map(x => x.name).join(', '))}` : 'No premium item'}</div>
-        <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}</li>`).join('')}</ul>
+        <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}${manual ? moveMenu(`data-from="${g.mid}" data-item="${it.id}"`, g.mid) : ''}</li>`).join('')}</ul>
         ${g.all.length > 1 ? `<div class="hint" style="margin-top:6px">Spot count:</div>
         <div class="opts">${g.all.map(x => `<button type="button" class="btn sm${x === o ? ' on' : ''}" data-pickspots="${k}:${x.spots}" aria-pressed="${x === o}">${x.spots} @ ${money(x.price)}${x === g.least ? ' ★' : ''}</button>`).join('')}</div>
         <div class="hint">★ least rounding</div>` : ''}
@@ -850,7 +859,10 @@ function renderPlanner() {
       </div>`;
     }).join('');
 
-  $('leftover').innerHTML = leftover.length
+  $('leftover').innerHTML = manual
+    ? (lastPlan.unassigned.length ? `<h3>Not in a game (${lastPlan.unassigned.reduce((a, x) => a + x.n, 0)})</h3>` + lastPlan.unassigned.map(x =>
+        `<div class="pick"><span class="nm">${esc(headerLine(chunkOf(x.it, x.n)))} <span class="meta">${money(unitValue(x.it))} each</span></span>${moveMenu(`data-item="${x.it.id}"`, null)}</div>`).join('') : '')
+    : leftover.length
     ? `<h3 class="warn">Not in a game (${leftover.length})</h3>` + leftover.map(l =>
         `<div class="meta">• ${esc(headerLine(l.it))}: ${esc(l.why)}</div>`).join('')
     : '';
@@ -858,6 +870,69 @@ function renderPlanner() {
   $('wuEmpty').hidden = !!lastPlan.games.length;
   renderWriteup(false);
   renderHistory();
+}
+/* ---------- games edited by hand ---------- */
+// plan.manual = { games: [{ id, u: { itemId: units } }] } while editing by hand; null for the automatic plan.
+function buildManual(sel) {
+  const avail = Object.fromEntries(sel.map(it => [it.id, Math.max(1, Math.floor(num(it.qty)))]));
+  const byId = Object.fromEntries(sel.map(it => [it.id, it]));
+  const gameMax = num(plan.gameMax) > 0 ? num(plan.gameMax) : Infinity;
+  const premMax = String(plan.premMax).trim() === '' ? Infinity : Math.max(0, Math.floor(num(plan.premMax)));
+  const minW = Math.max(1, Math.floor(num(plan.minWin)) || 1);
+  let changed = false;
+  const games = [];
+  for (const mg of plan.manual.games) {
+    // Keep the hand-made games in step with the items: drop units that no longer exist or aren't selected.
+    for (const [id, c] of Object.entries(mg.u)) {
+      const take = Math.min(c, avail[id] || 0);
+      if (take !== c) { changed = true; if (take > 0) mg.u[id] = take; else delete mg.u[id]; }
+      if (take > 0) avail[id] -= take;
+    }
+    if (!Object.keys(mg.u).length) continue;
+    const chunks = Object.entries(mg.u).map(([id, k]) => ({ c: chunkOf(byId[id], k), r: calc(chunkOf(byId[id], k)), uv: unitValue(byId[id]), pos: sel.indexOf(byId[id]) }))
+      .sort((a, b) => b.uv - a.uv || a.pos - b.pos);
+    const mk = chunks.reduce((a, x) => a + x.r.markup, 0), mv = chunks.reduce((a, x) => a + x.r.cost, 0), rm = chunks.reduce((a, x) => a + x.r.remaining, 0);
+    const prizes = chunks.reduce((a, x) => a + x.r.qty, 0);
+    const prem = chunks.filter(x => isPremium(x.c)).reduce((a, x) => a + x.r.qty, 0);
+    const notes = [];
+    if (mv > gameMax + 1e-9) notes.push(`market value ${money(mv)} is over the ${money(gameMax)} limit`);
+    if (prem > premMax) notes.push(`${prem} premium items (limit ${premMax})`);
+    if (prizes < minW) notes.push(`${prizes} winner${prizes === 1 ? '' : 's'} (minimum is ${minW})`);
+    const all = spotOptions(mk);
+    games.push({ mid: mg.id, items: chunks.map(x => x.c), prizes, short: false, notes, mk, mv, rm, all,
+      least: all.length ? bestOption(all) : null, sig: chunks.map(x => x.c.id + ':' + x.r.qty).sort().join('|') });
+  }
+  const before = plan.manual.games.length;
+  plan.manual.games = plan.manual.games.filter(mg => Object.keys(mg.u).length);
+  if (changed || before !== plan.manual.games.length) savePlan();
+  const unassigned = sel.filter(it => avail[it.id] > 0).map(it => ({ it, n: avail[it.id] }));
+  return { games, leftover: [], unassigned, manual: true };
+}
+
+function startManual() {
+  plan.manual = { games: lastPlan.games.map(g => ({ id: newId(), u: Object.fromEntries(g.items.map(c => [c.id, calc(c).qty])) })) };
+  savePlan(); render(); toast('Editing games by hand');
+}
+// Move one unit of an item: from a game (mid) or from unassigned (null) to a game id, 'new' or 'none'.
+function moveUnit(fromMid, itemId, to) {
+  const games = plan.manual.games;
+  if (fromMid) {
+    const src = games.find(x => x.id === fromMid); if (!src || !src.u[itemId]) return;
+    src.u[itemId]--; if (!src.u[itemId]) delete src.u[itemId];
+  }
+  if (to === 'new') games.push({ id: newId(), u: { [itemId]: 1 } });
+  else if (to !== 'none') { const dst = games.find(x => x.id === to); if (dst) dst.u[itemId] = (dst.u[itemId] || 0) + 1; }
+  plan.manual.games = games.filter(x => Object.keys(x.u).length);
+  savePlan(); render();
+}
+function moveMenu(attr, cur) {
+  const games = lastPlan.games;
+  return `<select class="mv" ${attr} aria-label="Move one">
+    <option value="">${cur ? 'Move 1 to…' : 'Add 1 to…'}</option>
+    ${games.map((g, k) => g.mid === cur ? '' : `<option value="${g.mid}">Game ${k + 1}</option>`).join('')}
+    <option value="new">New game</option>
+    ${cur ? '<option value="none">Out of games</option>' : ''}
+  </select>`;
 }
 /* ---------- played games ---------- */
 let history = store.get(HKEY, []);
@@ -883,6 +958,7 @@ function resized(it, newQty) {
 
 function markPlayed(k) {
   const g = lastPlan.games[k]; if (!g || !g.best) return;
+  if (g.mid && plan.manual) plan.manual.games = plan.manual.games.filter(x => x.id !== g.mid);
   const taken = g.items.map(c => ({ id: c.id, qty: calc(c).qty, pos: items.findIndex(x => x.id === c.id), item: { ...items.find(x => x.id === c.id) } }));
   for (const t of taken) {
     const i = items.findIndex(x => x.id === t.id); if (i < 0) continue;
@@ -1057,6 +1133,16 @@ $('picks').addEventListener('change', e => {
 });
 $('selAll').addEventListener('click', () => { plan.excluded = []; savePlan(); renderPlanner(); });
 $('selNone').addEventListener('click', () => { plan.excluded = items.map(x => x.id); savePlan(); renderPlanner(); });
+$('manualOn').addEventListener('click', startManual);
+$('manualOff').addEventListener('click', e => armOrRun('manualOff', e.currentTarget, 'Tap again: discard hand edits', () => {
+  plan.manual = null; savePlan(); render(); toast('Back to the automatic plan');
+}));
+const onMove = e => {
+  const sel = e.target.closest('select.mv'); if (!sel || !sel.value) return;
+  moveUnit(sel.dataset.from || null, sel.dataset.item, sel.value);
+};
+$('games').addEventListener('change', onMove);
+$('leftover').addEventListener('change', onMove);
 $('games').addEventListener('click', e => {
   const pl = e.target.closest('[data-played]');
   if (pl) { const k = +pl.dataset.played; armOrRun('play' + k, pl, 'Tap again: remove these items', () => markPlayed(k)); return; }
