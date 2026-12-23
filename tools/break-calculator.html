@@ -300,6 +300,13 @@
   </div>
 
   <div class="card">
+    <h2>Start fresh</h2>
+    <p class="hint" style="margin-top:0">Deletes all items, played-game history, hand-edited games, spot-count picks and write-up text, on this device and in your Claude account. This can’t be undone.</p>
+    <label class="pick"><input type="checkbox" id="freshSettings"> <span class="nm">Also reset settings (pricing, game rules, write-up settings) to the defaults</span></label>
+    <div class="btns"><button class="btn danger" id="startFresh">Start fresh</button></div>
+  </div>
+
+  <div class="card">
     <h2>Copy-paste text (all items)</h2>
     <pre id="preview"></pre>
     <div class="btns">
@@ -319,8 +326,9 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
 let items = store.get(KEY, []);
-let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, minWin: 3, repeatOk: true, excluded: [],
-  mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10, shipPer: 'unit' }, store.get(PKEY, {}));
+const PLAN_DEFAULTS = { min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, gameMax: 500, minWin: 3, repeatOk: true, excluded: [],
+  mkPct: 15, mkRound: 5, mkDir: 'nearest', defShip: 10, shipPer: 'unit' };
+let plan = Object.assign({}, PLAN_DEFAULTS, store.get(PKEY, {}));
 // One-time switch: markups typed in before the formula existed now follow the formula.
 if (!plan.autoMarkup) { items.forEach(it => { it.markup = ''; }); plan.autoMarkup = true; store.set(KEY, items); store.set(PKEY, plan); }
 let mode = 'total';
@@ -1256,13 +1264,16 @@ const sync = (() => {
     [...(a || []), ...(b || [])].forEach(h => { if (h && !seen.has(h.id)) { seen.add(h.id); out.push(h); } });
     return out.sort((x, y) => (y.at || 0) - (x.at || 0));
   };
-  function finish(choice) {
+  let freshPending = false;
+  // choice: 'account' (take the account's copy), 'device' (send this device's copy up), 'fresh' (send up as-is, nothing merged).
+  // merge: also keep this device's played games (only when the person picked from the banner).
+  function finish(choice, merge = true) {
     $('syncBanner').hidden = true;
     const remote = Object.fromEntries(DOCS.map(n => [n, parse(first[n])]));
     if (choice === 'account') {
       if (remote.items !== undefined) apply('items', remote.items);
       if (remote.plan !== undefined) apply('plan', remote.plan);
-      apply('history', unionHistory(remote.history, history));
+      if (remote.history !== undefined || !merge) apply('history', merge ? unionHistory(remote.history, history) : (remote.history || []));
     } else if (choice === 'device') {
       apply('history', unionHistory(history, remote.history));
     }
@@ -1278,11 +1289,12 @@ const sync = (() => {
     if (ready || !DOCS.every(n => first[n])) return;
     clearTimeout(timers.wait);
     const remote = Object.fromEntries(DOCS.map(n => [n, parse(first[n])]));
-    const remoteHas = (remote.items || []).length || (remote.history || []).length;
+    const remoteExists = DOCS.some(n => first[n].exists);
     const localHas = items.length || history.length;
     let flag = null; try { flag = localStorage.getItem(FLAG); } catch {}
-    if (!remoteHas) return finish('device');                       // first time: copy this device up
-    if (!localHas || flag === uid) return finish('account');        // new device, or already linked
+    if (freshPending) return finish('fresh');                       // "Start fresh" tapped before the account answered
+    if (!remoteExists) return finish('device');                     // first time: copy this device up
+    if (!localHas || flag === uid) return finish('account', false); // new device, or already linked: the account wins
     if (JSON.stringify(remote.items) === json('items')) return finish('account');
     const n = c => `${c.items} item${c.items === 1 ? '' : 's'}, ${c.history} played game${c.history === 1 ? '' : 's'}`;
     $('syncMsg').textContent = `This device has different data than your account. Account: ${n({ items: (remote.items || []).length, history: (remote.history || []).length })}. This device: ${n({ items: items.length, history: history.length })}. Which items and settings should be kept? Played games from both are kept either way.`;
@@ -1308,9 +1320,29 @@ const sync = (() => {
       status('Updated from another device.', 'pos');
     }, () => status('Can’t reach your account right now. Changes are kept on this device.', 'warn')));
   }
-  return { start, write, finish };
+  // After "Start fresh": make sure the empty state reaches the account and nothing is merged back in.
+  function fresh() {
+    if (ready) { DOCS.forEach(write); return; }
+    freshPending = true;
+    if (!$('syncBanner').hidden) finish('fresh');
+  }
+  return { start, write, finish, fresh };
 })();
 $('syncAccount').addEventListener('click', () => sync.finish('account'));
+$('startFresh').addEventListener('click', e => armOrRun('startFresh', e.currentTarget, 'Tap again to delete everything', () => {
+  const resetSettings = $('freshSettings').checked;
+  items = []; history = [];
+  if (resetSettings) plan = Object.assign({}, PLAN_DEFAULTS, { autoMarkup: true, wu: Object.assign({}, WU_DEFAULT) });
+  plan.manual = null; plan.spotPick = {}; plan.excluded = [];
+  wuGame = -1; wuDirty = false; planCache.key = '';
+  resetForm(); $('shipping').value = plan.defShip;
+  store.set(KEY, items); store.set(PKEY, plan); store.set(HKEY, history);
+  sync.fresh();
+  $('freshSettings').checked = false;
+  render(); updateLive();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+  toast(resetSettings ? 'Everything deleted and settings reset' : 'Everything deleted. Settings kept');
+}));
 $('syncDevice').addEventListener('click', () => sync.finish('device'));
 
 $('shipping').value = plan.defShip;
