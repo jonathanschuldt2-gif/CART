@@ -124,6 +124,14 @@
 <div class="wrap">
   <h1>Break Calculator</h1>
   <p class="sub">Markup = Market value + <span id="pctLbl">15</span>% · Remaining = Markup − Shipping − Market value</p>
+  <p class="hint" id="syncStatus" style="margin:-8px 0 12px">Saved on this device.</p>
+  <div class="card" id="syncBanner" hidden style="border-color:var(--warn)">
+    <p id="syncMsg" style="margin:0 0 8px"></p>
+    <div class="btns" style="margin-top:0">
+      <button class="btn primary" id="syncAccount">Use my account’s data</button>
+      <button class="btn" id="syncDevice">Use this device’s data</button>
+    </div>
+  </div>
 
   <div class="card">
     <h2>Pricing</h2>
@@ -317,8 +325,8 @@ let plan = Object.assign({ min: 20, max: 25, inc: 5, premAt: 250, premMax: 1, ga
 if (!plan.autoMarkup) { items.forEach(it => { it.markup = ''; }); plan.autoMarkup = true; store.set(KEY, items); store.set(PKEY, plan); }
 let mode = 'total';
 let editingId = null;
-const save = () => store.set(KEY, items);
-const savePlan = () => store.set(PKEY, plan);
+const save = () => { store.set(KEY, items); sync.write('items'); };
+const savePlan = () => { store.set(PKEY, plan); sync.write('plan'); };
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 const num = v => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(n) ? n : 0; };
@@ -851,7 +859,8 @@ function renderPlanner() {
         ${o ? '' : g.short ? `<p class="warn" style="margin:4px 0">Only ${g.prizes} prize${g.prizes === 1 ? '' : 's'}; each game needs at least ${Math.max(1, Math.floor(num(plan.minWin)) || 1)} winners. Add prizes, or lower the minimum.</p>` : `<p class="warn" style="margin:4px 0">Markup ${money(g.mk)} doesn’t land on ${money(num(plan.min))}–${money(num(plan.max))} a spot in steps of ${Math.max(1, Math.floor(num(plan.inc)))}. Add or remove a prize, or change the rules.</p>`}
         ${g.notes && g.notes.length ? `<p class="warn" style="margin:4px 0">Heads up: ${esc(g.notes.join('; '))}.</p>` : ''}
         <div class="meta">Market value ${money(g.mv)}${gMax > 0 ? ` of ${money(gMax)}` : ''} · Markup ${money(g.mk)} · ${prem.length ? `Premium: ${esc(prem.map(x => x.name).join(', '))}` : 'No premium item'}</div>
-        <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}${manual ? moveMenu(`data-from="${g.mid}" data-item="${it.id}"`, g.mid) : ''}</li>`).join('')}</ul>
+        <ul>${g.items.map(it => `<li>${esc(headerLine(it))} <span class="meta">${money(calc(it).cost)}</span> ${isPremium(it) ? '<span class="prem">Premium</span>' : ''}${manual ? moveMenu(`data-from="${g.mid}" data-item="${it.id}"`, g.mid, calc(it).qty,
+          Math.max(0, Math.floor(num((items.find(x => x.id === it.id) || {}).qty)) - calc(it).qty)) : ''}</li>`).join('')}</ul>
         ${g.all.length > 1 ? `<div class="hint" style="margin-top:6px">Spot count:</div>
         <div class="opts">${g.all.map(x => `<button type="button" class="btn sm${x === o ? ' on' : ''}" data-pickspots="${k}:${x.spots}" aria-pressed="${x === o}">${x.spots} @ ${money(x.price)}${x === g.least ? ' ★' : ''}</button>`).join('')}</div>
         <div class="hint">★ least rounding</div>` : ''}
@@ -861,7 +870,7 @@ function renderPlanner() {
 
   $('leftover').innerHTML = manual
     ? (lastPlan.unassigned.length ? `<h3>Not in a game (${lastPlan.unassigned.reduce((a, x) => a + x.n, 0)})</h3>` + lastPlan.unassigned.map(x =>
-        `<div class="pick"><span class="nm">${esc(headerLine(chunkOf(x.it, x.n)))} <span class="meta">${money(unitValue(x.it))} each</span></span>${moveMenu(`data-item="${x.it.id}"`, null)}</div>`).join('') : '')
+        `<div class="pick"><span class="nm">${esc(headerLine(chunkOf(x.it, x.n)))} <span class="meta">${money(unitValue(x.it))} each</span></span>${moveMenu(`data-item="${x.it.id}"`, null, x.n)}</div>`).join('') : '')
     : leftover.length
     ? `<h3 class="warn">Not in a game (${leftover.length})</h3>` + leftover.map(l =>
         `<div class="meta">• ${esc(headerLine(l.it))}: ${esc(l.why)}</div>`).join('')
@@ -913,30 +922,50 @@ function startManual() {
   plan.manual = { games: lastPlan.games.map(g => ({ id: newId(), u: Object.fromEntries(g.items.map(c => [c.id, calc(c).qty])) })) };
   savePlan(); render(); toast('Editing games by hand');
 }
-// Move one unit of an item: from a game (mid) or from unassigned (null) to a game id, 'new' or 'none'.
-function moveUnit(fromMid, itemId, to) {
+// Move `count` units of an item: from a game (mid) or from unassigned (null) to a game id, 'new' or 'none'.
+function moveUnit(fromMid, itemId, to, count = 1) {
   const games = plan.manual.games;
+  let n = count;
   if (fromMid) {
     const src = games.find(x => x.id === fromMid); if (!src || !src.u[itemId]) return;
-    src.u[itemId]--; if (!src.u[itemId]) delete src.u[itemId];
+    n = Math.min(n, src.u[itemId]);
+    src.u[itemId] -= n; if (!src.u[itemId]) delete src.u[itemId];
+  } else {
+    const free = (lastPlan.unassigned || []).find(x => x.it.id === itemId);
+    n = Math.min(n, free ? free.n : 0); if (!n) return;
   }
-  if (to === 'new') games.push({ id: newId(), u: { [itemId]: 1 } });
-  else if (to !== 'none') { const dst = games.find(x => x.id === to); if (dst) dst.u[itemId] = (dst.u[itemId] || 0) + 1; }
+  if (to === 'new') games.push({ id: newId(), u: { [itemId]: n } });
+  else if (to !== 'none') { const dst = games.find(x => x.id === to); if (dst) dst.u[itemId] = (dst.u[itemId] || 0) + n; }
   plan.manual.games = games.filter(x => Object.keys(x.u).length);
   savePlan(); render();
 }
-function moveMenu(attr, cur) {
+// Pull every unit of an item (from other games and from "Not in a game") into one game.
+function gatherHere(mid, itemId) {
+  const games = plan.manual.games, dst = games.find(x => x.id === mid); if (!dst) return;
+  let pulled = 0;
+  for (const g of games) if (g !== dst && g.u[itemId]) { pulled += g.u[itemId]; delete g.u[itemId]; }
+  const free = (lastPlan.unassigned || []).find(x => x.it.id === itemId);
+  if (free) pulled += free.n;
+  dst.u[itemId] = (dst.u[itemId] || 0) + pulled;
+  plan.manual.games = games.filter(x => Object.keys(x.u).length);
+  savePlan(); render();
+  return pulled;
+}
+// n = units of this prize at this spot; elsewhere = units of it in other games or not in a game.
+function moveMenu(attr, cur, n = 1, elsewhere = 0) {
   const games = lastPlan.games;
-  return `<select class="mv" ${attr} aria-label="Move one">
-    <option value="">${cur ? 'Move 1 to…' : 'Add 1 to…'}</option>
-    ${games.map((g, k) => g.mid === cur ? '' : `<option value="${g.mid}">Game ${k + 1}</option>`).join('')}
-    <option value="new">New game</option>
-    ${cur ? '<option value="none">Out of games</option>' : ''}
+  const targets = pre => games.map((g, k) => g.mid === cur ? '' : `<option value="${pre}${g.mid}">Game ${k + 1}</option>`).join('')
+    + `<option value="${pre}new">New game</option>` + (cur ? `<option value="${pre}none">Out of games</option>` : '');
+  return `<select class="mv" ${attr} aria-label="Move">
+    <option value="">${cur ? 'Move…' : 'Add…'}</option>
+    ${cur && elsewhere ? `<option value="gather">Bring all here (+${elsewhere})</option>` : ''}
+    <optgroup label="${cur ? 'Move 1 to' : 'Add 1 to'}">${targets('')}</optgroup>
+    ${n > 1 ? `<optgroup label="${cur ? `Move all ${n} to` : `Add all ${n} to`}">${targets('all:')}</optgroup>` : ''}
   </select>`;
 }
 /* ---------- played games ---------- */
 let history = store.get(HKEY, []);
-const saveHistory = () => store.set(HKEY, history);
+const saveHistory = () => { store.set(HKEY, history); sync.write('history'); };
 let armed = { key: '', t: null };
 // Two taps to confirm (the artifact viewer blocks confirm()).
 function armOrRun(key, btn, label, run) {
@@ -1139,7 +1168,10 @@ $('manualOff').addEventListener('click', e => armOrRun('manualOff', e.currentTar
 }));
 const onMove = e => {
   const sel = e.target.closest('select.mv'); if (!sel || !sel.value) return;
-  moveUnit(sel.dataset.from || null, sel.dataset.item, sel.value);
+  const v = sel.value;
+  if (v === 'gather') { const n = gatherHere(sel.dataset.from, sel.dataset.item); toast(`Moved ${n} more into this game`); return; }
+  if (v.startsWith('all:')) moveUnit(sel.dataset.from || null, sel.dataset.item, v.slice(4), Infinity);
+  else moveUnit(sel.dataset.from || null, sel.dataset.item, v);
 };
 $('games').addEventListener('change', onMove);
 $('leftover').addEventListener('change', onMove);
@@ -1190,9 +1222,101 @@ $('clearAll').addEventListener('click', () => {
   items = []; plan.excluded = []; savePlan(); resetForm(); save(); render(); toast('All items deleted');
 });
 
+
+/* ---------- account sync ---------- */
+// Everything is kept on this device (localStorage) and, when signed in, in a private copy in the
+// person's Claude account (db: data/users/<id>/{items,plan,history}) so it opens on any device.
+const sync = (() => {
+  const DOCS = ['items', 'plan', 'history'];
+  const FLAG = 'breakCalc.syncedUid.v1';
+  let db = null, uid = null, ready = false;
+  const first = {}, timers = {}, chains = {};
+  const status = (txt, cls = '') => { const el = $('syncStatus'); el.textContent = txt; el.className = 'hint ' + cls; };
+  const get = n => n === 'items' ? items : n === 'plan' ? plan : history;
+  const json = n => JSON.stringify(get(n));
+  const apply = (n, v) => {
+    if (n === 'items') { items = Array.isArray(v) ? v : []; store.set(KEY, items); }
+    else if (n === 'plan') { plan = Object.assign({}, plan, v || {}); plan.wu = Object.assign({}, WU_DEFAULT, plan.wu || {}); store.set(PKEY, plan); }
+    else { history = Array.isArray(v) ? v : []; store.set(HKEY, history); }
+  };
+  const parse = snap => { try { return snap && snap.exists ? JSON.parse(snap.data().json) : undefined; } catch { return undefined; } };
+  function write(n) {
+    if (!ready || !db) return;
+    clearTimeout(timers[n]);
+    timers[n] = setTimeout(() => {
+      status('Saving to your account…');
+      const body = { json: json(n), at: Date.now() };
+      chains[n] = (chains[n] || Promise.resolve()).then(() => db.doc(`data/users/${uid}/${n}`).set(body))
+        .then(() => status('Saved to your Claude account: opens on any device where you’re signed in.', 'pos'))
+        .catch(() => status('Couldn’t save to your account just now. Your changes are kept on this device.', 'warn'));
+    }, 600);
+  }
+  const unionHistory = (a, b) => {
+    const seen = new Set(), out = [];
+    [...(a || []), ...(b || [])].forEach(h => { if (h && !seen.has(h.id)) { seen.add(h.id); out.push(h); } });
+    return out.sort((x, y) => (y.at || 0) - (x.at || 0));
+  };
+  function finish(choice) {
+    $('syncBanner').hidden = true;
+    const remote = Object.fromEntries(DOCS.map(n => [n, parse(first[n])]));
+    if (choice === 'account') {
+      if (remote.items !== undefined) apply('items', remote.items);
+      if (remote.plan !== undefined) apply('plan', remote.plan);
+      apply('history', unionHistory(remote.history, history));
+    } else if (choice === 'device') {
+      apply('history', unionHistory(history, remote.history));
+    }
+    ready = true;
+    try { localStorage.setItem(FLAG, uid); } catch {}
+    planCache.key = ''; wuDirty = false;
+    render();
+    const stale = DOCS.filter(n => choice !== 'account' || remote[n] === undefined || JSON.stringify(remote[n]) !== json(n));
+    if (stale.length) stale.forEach(write);
+    else status('Saved to your Claude account: opens on any device where you’re signed in.', 'pos');
+  }
+  function decide() {
+    if (ready || !DOCS.every(n => first[n])) return;
+    clearTimeout(timers.wait);
+    const remote = Object.fromEntries(DOCS.map(n => [n, parse(first[n])]));
+    const remoteHas = (remote.items || []).length || (remote.history || []).length;
+    const localHas = items.length || history.length;
+    let flag = null; try { flag = localStorage.getItem(FLAG); } catch {}
+    if (!remoteHas) return finish('device');                       // first time: copy this device up
+    if (!localHas || flag === uid) return finish('account');        // new device, or already linked
+    if (JSON.stringify(remote.items) === json('items')) return finish('account');
+    const n = c => `${c.items} item${c.items === 1 ? '' : 's'}, ${c.history} played game${c.history === 1 ? '' : 's'}`;
+    $('syncMsg').textContent = `This device has different data than your account. Account: ${n({ items: (remote.items || []).length, history: (remote.history || []).length })}. This device: ${n({ items: items.length, history: history.length })}. Which items and settings should be kept? Played games from both are kept either way.`;
+    $('syncBanner').hidden = false;
+    status('Waiting for your choice above.', 'warn');
+  }
+  async function start() {
+    status('Saved on this device. Connecting to your account…');
+    if (typeof claude === 'undefined' || !claude || typeof claude.use !== 'function') { status('Saved on this device only.', 'warn'); return; }
+    let d = null, u = null;
+    try { [d, u] = await Promise.all([claude.use('db'), claude.use('user')]); } catch {}
+    if (!d || !u) { status('Saved on this device only. Sign in to Claude to keep it on all your devices.', 'warn'); return; }
+    db = d; uid = await u.id();
+    if (!uid) { status('Saved on this device only. Sign in to Claude to keep it on all your devices.', 'warn'); return; }
+    timers.wait = setTimeout(() => { if (!ready) status('Can’t reach your account yet. Changes are kept on this device.', 'warn'); }, 10000);
+    DOCS.forEach(n => db.doc(`data/users/${uid}/${n}`).onSnapshot(snap => {
+      if (snap.metadata && snap.metadata.fromCache && !first[n]) return;
+      if (!first[n]) { first[n] = snap; decide(); return; }
+      if (!ready || (snap.metadata && snap.metadata.hasPendingWrites)) return;
+      const v = parse(snap);
+      if (v === undefined || JSON.stringify(v) === json(n)) return;
+      apply(n, v); planCache.key = ''; render();
+      status('Updated from another device.', 'pos');
+    }, () => status('Can’t reach your account right now. Changes are kept on this device.', 'warn')));
+  }
+  return { start, write, finish };
+})();
+$('syncAccount').addEventListener('click', () => sync.finish('account'));
+$('syncDevice').addEventListener('click', () => sync.finish('device'));
+
 $('shipping').value = plan.defShip;
 updateLive();
 render();
+sync.start();
 }
 </script>
 </body>
